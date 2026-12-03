@@ -403,10 +403,9 @@ class ReportMissingTest {
             assertEquals(Set.of(sessionId), sessionIds,
                     "all events must share the supplied session_id");
 
-            // Verify order and tool names
-            assertEquals("add_note", events.get(0).getResourceName());
-            assertEquals("get_more_tools", events.get(1).getResourceName());
-            assertEquals("list_notes", events.get(2).getResourceName());
+            // Concurrent event workers do not guarantee arrival order.
+            assertEquals(List.of("add_note", "get_more_tools", "list_notes"),
+                    events.stream().map(PublishEventRequest::getResourceName).sorted().toList());
         }
     }
 
