@@ -81,6 +81,14 @@ class IdentifyTest {
                 .toList();
     }
 
+    private String toolCallText(PublishEventRequest event) {
+        Map<?, ?> parameters = (Map<?, ?>) event.getParameters();
+        Map<?, ?> request = (Map<?, ?>) parameters.get("request");
+        Map<?, ?> params = (Map<?, ?>) request.get("params");
+        Map<?, ?> arguments = (Map<?, ?>) params.get("arguments");
+        return (String) arguments.get("text");
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Unit tests — AgentCatOptions.identify wiring
     // ─────────────────────────────────────────────────────────────────────────
@@ -396,10 +404,10 @@ class IdentifyTest {
 
             // Events publish concurrently, so arrival order does not identify the request.
             PublishEventRequest firstEvent = toolEvents.stream()
-                    .filter(e -> "First call".equals(((Map<?, ?>) e.getParameters()).get("text")))
+                    .filter(e -> "First call".equals(toolCallText(e)))
                     .findFirst().orElseThrow();
             PublishEventRequest secondEvent = toolEvents.stream()
-                    .filter(e -> "Second call".equals(((Map<?, ?>) e.getParameters()).get("text")))
+                    .filter(e -> "Second call".equals(toolCallText(e)))
                     .findFirst().orElseThrow();
 
             assertEquals(firstUserId, firstEvent.getIdentifyActorGivenId());
