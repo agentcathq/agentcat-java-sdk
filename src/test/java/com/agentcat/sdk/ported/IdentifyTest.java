@@ -81,6 +81,14 @@ class IdentifyTest {
                 .toList();
     }
 
+    private String toolCallText(PublishEventRequest event) {
+        Map<?, ?> parameters = (Map<?, ?>) event.getParameters();
+        Map<?, ?> request = (Map<?, ?>) parameters.get("request");
+        Map<?, ?> params = (Map<?, ?>) request.get("params");
+        Map<?, ?> arguments = (Map<?, ?>) params.get("arguments");
+        return (String) arguments.get("text");
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Unit tests — AgentCatOptions.identify wiring
     // ─────────────────────────────────────────────────────────────────────────
@@ -392,13 +400,23 @@ class IdentifyTest {
             List<PublishEventRequest> toolEvents = toolCallEvents();
             assertEquals(2, toolEvents.size());
 
-            assertEquals(firstUserId, toolEvents.get(0).getIdentifyActorGivenId());
-            assertEquals("First", toolEvents.get(0).getIdentifyActorName());
-            assertEquals(Map.of("seat", "a"), (Map<String, Object>) toolEvents.get(0).getIdentifyData());
+            assertEquals(2, call.get(), "identify must run once per request");
 
-            assertEquals(secondUserId, toolEvents.get(1).getIdentifyActorGivenId());
-            assertEquals("Second", toolEvents.get(1).getIdentifyActorName());
-            assertEquals(Map.of("seat", "b"), (Map<String, Object>) toolEvents.get(1).getIdentifyData());
+            // Events publish concurrently, so arrival order does not identify the request.
+            PublishEventRequest firstEvent = toolEvents.stream()
+                    .filter(e -> "First call".equals(toolCallText(e)))
+                    .findFirst().orElseThrow();
+            PublishEventRequest secondEvent = toolEvents.stream()
+                    .filter(e -> "Second call".equals(toolCallText(e)))
+                    .findFirst().orElseThrow();
+
+            assertEquals(firstUserId, firstEvent.getIdentifyActorGivenId());
+            assertEquals("First", firstEvent.getIdentifyActorName());
+            assertEquals(Map.of("seat", "a"), (Map<String, Object>) firstEvent.getIdentifyData());
+
+            assertEquals(secondUserId, secondEvent.getIdentifyActorGivenId());
+            assertEquals("Second", secondEvent.getIdentifyActorName());
+            assertEquals(Map.of("seat", "b"), (Map<String, Object>) secondEvent.getIdentifyData());
         }
     }
 
