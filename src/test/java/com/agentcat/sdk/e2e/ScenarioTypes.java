@@ -398,10 +398,17 @@ public final class ScenarioTypes {
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
-                assertEquals(sessionId, events.get(0).getSessionId());
-                assertEquals(sessionId, events.get(1).getSessionId());
-                assertEquals("minted", events.get(0).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
-                assertEquals("supplied", events.get(1).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                // Concurrent event workers do not guarantee arrival order.
+                PublishEventRequest firstEvent = events.stream()
+                        .filter(e -> "one".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                PublishEventRequest secondEvent = events.stream()
+                        .filter(e -> "two".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                assertEquals(sessionId, firstEvent.getSessionId());
+                assertEquals(sessionId, secondEvent.getSessionId());
+                assertEquals("minted", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("supplied", secondEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
             }),
 
             // ── 14 ── structured mirror: text mint-back + mcp_session, schema-valid
@@ -621,10 +628,17 @@ public final class ScenarioTypes {
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
-                assertEquals(sessionId, events.get(0).getSessionId());
-                assertEquals(sessionId, events.get(1).getSessionId());
-                assertEquals("minted", events.get(0).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
-                assertEquals("supplied", events.get(1).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                // Concurrent event workers do not guarantee arrival order.
+                PublishEventRequest firstEvent = events.stream()
+                        .filter(e -> "one".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                PublishEventRequest secondEvent = events.stream()
+                        .filter(e -> "two".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                assertEquals(sessionId, firstEvent.getSessionId());
+                assertEquals(sessionId, secondEvent.getSessionId());
+                assertEquals("minted", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("supplied", secondEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
             })
     );
 
