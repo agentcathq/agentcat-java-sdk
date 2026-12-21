@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
 Sessions now take one step, and AgentCat no longer changes your tool results.
 
 ### Behavior changes
@@ -136,7 +138,8 @@ Sessions now take one step, and AgentCat no longer changes your tool results.
 - Event delivery with the JDK HTTP client. The SDK adds no HTTP or JSON library to your
   classpath: its only required dependency is `com.agentcat:api`, which has no dependencies.
 
-[Unreleased]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.1.3...v1.2.0
 [1.1.3]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/agentcathq/agentcat-java-sdk/compare/v1.1.0...v1.1.1
