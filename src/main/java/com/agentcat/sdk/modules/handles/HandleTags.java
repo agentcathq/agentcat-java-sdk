@@ -62,12 +62,14 @@ public final class HandleTags {
             tags.put(SESSION_VERSION_TAG, SESSION_VERSION);
         }
         if (handles.getSessionKey() != null) {
-            tags.put(SESSION_KEY_TAG, clampSessionKey(handles.getSessionKey()));
+            tags.put(SESSION_KEY_TAG, clampTagValue(handles.getSessionKey()));
         }
 
         // Agent ID (when supplied)
         if (handles.getAgentId() != null) {
-            tags.put(AGENT_ID_TAG, handles.getAgentId());
+            // SDK tags bypass tag validation, so the tag copy is clamped like the session key.
+            // The handle itself stays verbatim.
+            tags.put(AGENT_ID_TAG, clampTagValue(handles.getAgentId()));
         }
         if (handles.getAgentSource() != null) {
             tags.put(AGENT_ID_SOURCE_TAG, handles.getAgentSource());
@@ -80,10 +82,11 @@ public final class HandleTags {
     }
 
     /**
-     * The tag copy of the conversation value: SDK tags bypass tag validation, so line breaks
-     * become spaces and the value is cut to {@value #SESSION_KEY_MAX_LENGTH} characters.
+     * The tag copy of a handle ({@code agentcat_session_key}, {@code agentcat_agent_id}): SDK
+     * tags bypass tag validation, so line breaks become spaces and the value is cut to
+     * {@value #SESSION_KEY_MAX_LENGTH} characters, as in the TypeScript SDK.
      */
-    static String clampSessionKey(String key) {
+    static String clampTagValue(String key) {
         String oneLine = key.replace('\r', ' ').replace('\n', ' ');
         return oneLine.length() > SESSION_KEY_MAX_LENGTH
                 ? oneLine.substring(0, SESSION_KEY_MAX_LENGTH) : oneLine;

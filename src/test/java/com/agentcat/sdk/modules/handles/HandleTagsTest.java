@@ -92,6 +92,20 @@ class HandleTagsTest {
     }
 
     @Test
+    void agentIdTagReplacesLineBreaksAndClampsTo200() {
+        // ported from: "clamps the agent tag copy: 200 chars, newlines -> space"
+        HandleResolution r = new HandleResolution(SessionSource.SUPPLIED, "k",
+                "opus\r\nharness|" + "x".repeat(400));
+        Map<String, String> tags = HandleTags.buildHandleTags(r);
+        String agent = tags.get(HandleTags.AGENT_ID_TAG);
+        assertEquals(200, agent.length());
+        assertTrue(agent.startsWith("opus  harness|xxx"), agent);
+        assertEquals("supplied", tags.get(HandleTags.AGENT_ID_SOURCE_TAG));
+        assertEquals("opus\r\nharness|" + "x".repeat(400), r.getAgentId(),
+                "the handle itself stays verbatim; only the tag copy is clamped");
+    }
+
+    @Test
     void sessionKeyOfExactly200IsKept() {
         String v = "k".repeat(200);
         HandleResolution r = new HandleResolution(SessionSource.SUPPLIED, v, null);
