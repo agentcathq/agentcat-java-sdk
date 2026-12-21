@@ -31,23 +31,15 @@ final class McpSdkBridgeV2 implements McpSdkBridge {
     }
 
     @Override
-    public McpSchema.Tool withOutputSchema(McpSchema.Tool original, Map<String, Object> newOutputSchema) {
-        McpSchema.Tool.Builder b = McpSchema.Tool.builder(original.name(), (Map<String, Object>) original.inputSchema())
-                .description(original.description())
-                .outputSchema(newOutputSchema);
-        if (original.title() != null)       b.title(original.title());
-        if (original.annotations() != null) b.annotations(original.annotations());
-        if (original.meta() != null)        b.meta(original.meta());
-        return b.build();
-    }
-
-    @Override
-    public McpSchema.Tool buildTool(String name, String description,
+    public McpSchema.Tool buildTool(String name, String title, String description,
                                      Map<String, Object> inputSchema,
-                                     McpSchema.ToolAnnotations annotations) {
+                                     McpSchema.ToolAnnotations annotations,
+                                     Map<String, Object> meta) {
         McpSchema.Tool.Builder b = McpSchema.Tool.builder(name, inputSchema)
                 .description(description);
+        if (title != null)       b.title(title);
         if (annotations != null) b.annotations(annotations);
+        if (meta != null)        b.meta(meta);
         return b.build();
     }
 }

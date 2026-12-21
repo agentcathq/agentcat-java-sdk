@@ -9,9 +9,9 @@ class HandleResolutionTest {
     @Test
     void fullConstructorAndGetters() {
         HandleResolution r = new HandleResolution(
-                "ses_abc123", SessionSource.SUPPLIED, "agent-x", "supplied");
+                SessionSource.SUPPLIED, "fix-login-bug", "agent-x", "supplied");
 
-        assertEquals("ses_abc123",       r.getSessionId());
+        assertEquals("fix-login-bug",    r.getSessionKey());
         assertEquals(SessionSource.SUPPLIED, r.getSessionSource());
         assertEquals("agent-x",          r.getAgentId());
         assertEquals("supplied",          r.getAgentSource());
@@ -19,7 +19,7 @@ class HandleResolutionTest {
 
     @Test
     void convenienceConstructorWithAgentId_setsAgentSourceToSupplied() {
-        HandleResolution r = new HandleResolution("ses_abc123", SessionSource.MINTED, "agent-x");
+        HandleResolution r = new HandleResolution(SessionSource.OMITTED, null, "agent-x");
 
         assertEquals("agent-x",  r.getAgentId());
         assertEquals("supplied", r.getAgentSource());
@@ -27,7 +27,7 @@ class HandleResolutionTest {
 
     @Test
     void convenienceConstructorWithNullAgentId_setsAgentSourceToNull() {
-        HandleResolution r = new HandleResolution("ses_abc123", SessionSource.MINTED, null);
+        HandleResolution r = new HandleResolution(SessionSource.OMITTED, null, null);
 
         assertNull(r.getAgentId());
         assertNull(r.getAgentSource());
@@ -35,20 +35,20 @@ class HandleResolutionTest {
 
     @Test
     void setters_updateAllFields() {
-        HandleResolution r = new HandleResolution("ses_old", SessionSource.MINTED, null, null);
+        HandleResolution r = new HandleResolution(SessionSource.OMITTED, null, null, null);
 
-        r.setSessionId("ses_new");
+        r.setSessionKey("new-key");
         r.setSessionSource(SessionSource.SUPPLIED);
         r.setAgentSource("custom");
 
-        assertEquals("ses_new",           r.getSessionId());
+        assertEquals("new-key",           r.getSessionKey());
         assertEquals(SessionSource.SUPPLIED, r.getSessionSource());
         assertEquals("custom",             r.getAgentSource());
     }
 
     @Test
     void setAgentId_nonNull_setsAgentSourceToSupplied() {
-        HandleResolution r = new HandleResolution("ses_abc123", SessionSource.MINTED, null, null);
+        HandleResolution r = new HandleResolution(SessionSource.OMITTED, null, null, null);
 
         r.setAgentId("agent-y");
 
@@ -58,7 +58,7 @@ class HandleResolutionTest {
 
     @Test
     void setAgentId_null_clearsAgentSource() {
-        HandleResolution r = new HandleResolution("ses_abc123", SessionSource.MINTED, "agent-x", "supplied");
+        HandleResolution r = new HandleResolution(SessionSource.OMITTED, null, "agent-x", "supplied");
 
         r.setAgentId(null);
 

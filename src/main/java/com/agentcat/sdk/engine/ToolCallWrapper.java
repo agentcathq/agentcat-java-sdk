@@ -98,7 +98,7 @@ public class ToolCallWrapper {
      * between the handler chain and the analytics side effect.
      *
      * @param startMs             wall-clock time at the start of the call (for duration measurement)
-     * @param handles             resolved {@code session_id} / {@code agent_id}
+     * @param handles             resolved {@code session_id} source and key, and {@code agent_id}
      * @param sdkTags             handle-derived SDK tags ({@code agentcat_session_id_source}, etc.)
      * @param callArgs            tool arguments and intent grouped into a single value object
      * @param serverContext       MCP server and connecting client identifiers
@@ -216,7 +216,8 @@ public class ToolCallWrapper {
                 new CallArgs(raw, handlerRequest(request, raw, toolName, opts, registry), userIntent),
                 new ServerContext(serverName, serverVersion, clientName, clientVersion),
                 new PendingHooks(opts.getRedactSensitiveInformation(), opts.getRedactEvent(),
-                        pendingSessionId, pendingIdentity, pendingTags, pendingProperties),
+                        pendingSessionId, pendingIdentity, pendingTags, pendingProperties,
+                        handles.getSessionKey()),
                 exchangeOrTransport);
     }
 
@@ -379,8 +380,11 @@ public class ToolCallWrapper {
                     || Boolean.TRUE.equals(result != null ? result.isError() : null);
             String errorMessage = (error != null) ? error.getMessage() : null;
 
+            // No session ID yet: the event queue derives it from the session key (after
+            // identify settles) or from the resolveSessionId hook. The event records the raw
+            // request, handles included; only the handler copy is stripped.
             EventData eventData = new EventData(
-                    projectId, call.handles().getSessionId(), toolName,
+                    projectId, "", toolName,
                     buildParameters(toolName, call.callArgs().rawArgs(), call.exchangeOrTransport()),
                     EventPublisher.toMap(result),
                     duration, isError, errorMessage, call.callArgs().userIntent(), call.sdkTags(),

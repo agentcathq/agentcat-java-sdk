@@ -1,7 +1,6 @@
 package com.agentcat.sdk.engine;
 
 import com.agentcat.sdk.AgentCatOptions;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
 import com.agentcat.sdk.modules.serverinfo.ServerInfoTarget;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.AsyncToolSpecification;
@@ -24,7 +23,6 @@ import static com.agentcat.sdk.logging.AgentCatLogger.writeToLog;
  *   <li>Resolves {@code session_id} and {@code agent_id} from incoming arguments.</li>
  *   <li>Strips injected handle parameters before forwarding to the original user handler.</li>
  *   <li>Schedules an analytics event as a fire-and-forget side effect.</li>
- *   <li>Applies mint-back so the agent receives its resolved {@code session_id} in the response.</li>
  * </ol>
  *
  * <p>The original handler is always called regardless of any analytics error.
@@ -41,7 +39,6 @@ class StatelessCallHandler
     private final AgentCatOptions opts;
     private final InjectedParamsRegistry registry;
     private final DeclaredSessionParamsRegistry declaredSessionParams;
-    private final OutputInjectionRegistry outputRegistry;
     private final ServerInfoTarget serverInfo;
 
     /** Backward-compatible constructor — uses legacy blind-strip (no registry). */
@@ -71,16 +68,6 @@ class StatelessCallHandler
                          String serverVersion, AgentCatOptions opts,
                          InjectedParamsRegistry registry,
                          DeclaredSessionParamsRegistry declaredSessionParams,
-                         OutputInjectionRegistry outputRegistry) {
-        this(original, projectId, serverName, serverVersion, opts, registry, declaredSessionParams, outputRegistry, null);
-    }
-
-    StatelessCallHandler(AsyncToolSpecification original,
-                         String projectId, String serverName,
-                         String serverVersion, AgentCatOptions opts,
-                         InjectedParamsRegistry registry,
-                         DeclaredSessionParamsRegistry declaredSessionParams,
-                         OutputInjectionRegistry outputRegistry,
                          ServerInfoTarget serverInfo) {
         this.original               = original;
         this.toolName               = original.tool().name();
@@ -90,7 +77,6 @@ class StatelessCallHandler
         this.opts                   = opts;
         this.registry               = registry;
         this.declaredSessionParams  = declaredSessionParams;
-        this.outputRegistry         = outputRegistry;
         this.serverInfo             = serverInfo;
     }
 
@@ -130,7 +116,6 @@ class StatelessCallHandler
                         writeToLog("[call] error tool=" + toolName + " error=" + error);
                         ToolCallWrapper.scheduleAnalytics(projectId, opts, call, null, error);
                     }
-                })
-                .map(result -> MintBackHandler.applyMintBack(result, call.handles(), opts, toolName, outputRegistry));
+                });
     }
 }

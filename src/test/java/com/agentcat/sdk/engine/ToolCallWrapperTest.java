@@ -3,7 +3,6 @@ package com.agentcat.sdk.engine;
 import com.agentcat.sdk.AgentCatOptions;
 import com.agentcat.sdk.model.SessionSource;
 import com.agentcat.sdk.modules.handles.ParameterInjector;
-import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import com.agentcat.sdk.tools.GetMoreTools;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
@@ -129,31 +128,32 @@ class ToolCallWrapperTest {
     // ── handles ───────────────────────────────────────────────────────────────
 
     @Test
-    void prepareHandlesAbsentSessionIdAsMinted() {
+    void prepareHandlesAbsentSessionIdAsOmitted() {
         ToolCallWrapper.PreparedCall call =
                 ToolCallWrapper.prepare(emptyRequest("echo"), null, "echo", null, null, defaultOpts());
-        assertEquals(SessionSource.MINTED, call.handles().getSessionSource(),
-                "absent session_id must produce MINTED handles");
-        assertTrue(SessionIdProvider.isValid(call.handles().getSessionId()),
-                "minted session_id must be a valid KSUID");
+        assertEquals(SessionSource.OMITTED, call.handles().getSessionSource(),
+                "absent session_id must produce OMITTED handles");
+        assertNull(call.handles().getSessionKey(), "no value means no session key");
+        assertNull(call.pendingHooks().sessionKey(), "nothing to derive from");
     }
 
     @Test
-    void prepareHandlesStartSentinelAsMinted() {
+    void prepareHandlesStartSentinelAsOmitted() {
         McpSchema.CallToolRequest req = request("echo", "session_id", "start");
         ToolCallWrapper.PreparedCall call =
                 ToolCallWrapper.prepare(req, null, "echo", null, null, defaultOpts());
-        assertEquals(SessionSource.MINTED, call.handles().getSessionSource());
+        assertEquals(SessionSource.OMITTED, call.handles().getSessionSource());
     }
 
     @Test
-    void prepareHandlesValidSessionIdAsSupplied() {
-        String validId = SessionIdProvider.newSessionId();
-        McpSchema.CallToolRequest req = request("echo", "session_id", validId);
+    void prepareHandlesAnyValueAsSuppliedConversationValue() {
+        McpSchema.CallToolRequest req = request("echo", "session_id", "  fix-login-bug ");
         ToolCallWrapper.PreparedCall call =
                 ToolCallWrapper.prepare(req, null, "echo", null, null, defaultOpts());
         assertEquals(SessionSource.SUPPLIED, call.handles().getSessionSource());
-        assertEquals(validId, call.handles().getSessionId());
+        assertEquals("fix-login-bug", call.handles().getSessionKey());
+        assertEquals("fix-login-bug", call.pendingHooks().sessionKey(),
+                "the value travels to the queue, where the session ID is derived");
     }
 
     // ── userIntent ────────────────────────────────────────────────────────────

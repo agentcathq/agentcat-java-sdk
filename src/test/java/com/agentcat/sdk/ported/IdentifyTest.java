@@ -258,7 +258,7 @@ class IdentifyTest {
 
             // All events on the same session
             for (PublishEventRequest event : toolEvents) {
-                assertEquals(sessionId, event.getSessionId());
+                assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             }
 
             // Identity re-resolved and stamped on every event
@@ -324,10 +324,10 @@ class IdentifyTest {
             List<PublishEventRequest> toolEvents = toolCallEvents();
             assertEquals(2, toolEvents.size());
 
-            // Events published with session IDs
+            // No session_id sent: events publish without a session ID, source omitted
             for (PublishEventRequest event : toolEvents) {
-                assertNotNull(event.getSessionId());
-                assertFalse(event.getSessionId().isEmpty());
+                assertTrue(event.getSessionId() == null || event.getSessionId().isEmpty());
+                assertEquals("omitted", event.getTags().get("agentcat_session_id_source"));
             }
 
             // No identify events

@@ -7,7 +7,6 @@ import com.agentcat.sdk.integration.EventCapture;
 import com.agentcat.sdk.integration.McpTestContext;
 import com.agentcat.sdk.integration.TestUtils;
 import com.agentcat.sdk.modules.handles.HandleTags;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
@@ -132,25 +131,16 @@ class AgentTrackingTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void toleratesOmissionTaskOnlyMintBackEventWithoutAgentIdentity() throws Exception {
-        // ported from: "tolerates omission: task-only mint-back, event without agent identity"
+    void toleratesOmissionResultUnchangedEventWithoutAgentIdentity() throws Exception {
+        // ported from: "tolerates omission: event without agent identity, nothing added"
         try (McpTestContext ctx = setupHighLevel(withAgentTracking())) {
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("echo",
                             Map.of("msg", "hi", "context", "agent omission")));
 
-            String block = TestUtils.mintBackOf(result);
-            assertNotNull(block, "mint-back must be present on first call");
-            assertTrue(block.contains("[session_id issued"), "must announce session_id issued");
-            assertFalse(block.contains("agent_id"), "must not mention agent_id when omitted");
-
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
             Map<String, Object> sc = (Map<String, Object>) result.structuredContent();
-            assertNotNull(sc, "structuredContent must be present");
-            Map<String, Object> mcpSession = (Map<String, Object>) sc.get(MintBackHandler.MCP_SESSION_KEY);
-            assertNotNull(mcpSession, "mcp_session must be injected");
-            assertEquals(TestUtils.handleFrom(block, "session_id"), mcpSession.get("session_id"),
-                    "mcp_session.session_id must match minted id from text block");
-            assertFalse(mcpSession.containsKey("agent_id"), "mcp_session must not have agent_id");
+            assertEquals(Map.of("echoed", "hi"), sc, "structuredContent is the customer's");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
@@ -164,32 +154,24 @@ class AgentTrackingTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void suppliedAgentIdIsMirroredInMintBackAndStructuredContent() throws Exception {
-        // ported from: "echoes a self-chosen agent_id verbatim with source tag supplied"
+    void suppliedAgentIdGoesOutAsTagsOnlyNeverInTheResult() throws Exception {
+        // ported from: "sends a self-chosen agent_id as tags only, with source tag supplied"
         try (McpTestContext ctx = setupHighLevel(withAgentTracking())) {
-            String sessionId = TestUtils.sid("fixed");
-
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("echo",
                             Map.of("msg", "hi",
                                    "context", "agent echo",
-                                   "session_id", sessionId,
+                                   "session_id", "agent-echo-task",
                                    "agent_id", "opus-4.80-1m|claude-code|k3n9x")));
 
-            assertNull(TestUtils.mintBackOf(result), "supplied session must not produce mint-back");
-
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
             Map<String, Object> sc = (Map<String, Object>) result.structuredContent();
-            assertNotNull(sc, "structuredContent must be present");
-            Map<String, Object> mcpSession = (Map<String, Object>) sc.get(MintBackHandler.MCP_SESSION_KEY);
-            assertNotNull(mcpSession, "mcp_session must be injected");
-            assertEquals(sessionId, mcpSession.get("session_id"));
-            assertEquals("opus-4.80-1m|claude-code|k3n9x", mcpSession.get("agent_id"));
-            assertEquals("active", mcpSession.get("status"));
+            assertEquals(Map.of("echoed", "hi"), sc, "agent_id is not echoed in structuredContent");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, "agent-echo-task"), event.getSessionId());
             assertEquals("opus-4.80-1m|claude-code|k3n9x", event.getTags().get(HandleTags.AGENT_ID_TAG));
             assertEquals("supplied", event.getTags().get(HandleTags.AGENT_ID_SOURCE_TAG));
         }
@@ -197,9 +179,9 @@ class AgentTrackingTest {
 
     @Test
     void agentIdTagsAreCorrectlySetOnEvent() throws Exception {
-        // ported from: "subagent flow: inherited task + own generated agent_id, no mint-back"
+        // ported from: "subagent flow: same conversation value + own generated agent_id"
         try (McpTestContext ctx = setupHighLevel(withAgentTracking())) {
-            String sessionId = TestUtils.sid("parent");
+            String sessionId = "parent-conversation";
 
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("echo",
@@ -208,12 +190,12 @@ class AgentTrackingTest {
                                    "session_id", sessionId,
                                    "agent_id", "haiku-4.5|claude-code|q7w2e")));
 
-            assertNull(TestUtils.mintBackOf(result), "supplied session must not produce mint-back");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             assertEquals("haiku-4.5|claude-code|q7w2e", event.getTags().get(HandleTags.AGENT_ID_TAG));
             assertEquals("supplied", event.getTags().get(HandleTags.AGENT_ID_SOURCE_TAG));
         }
@@ -225,8 +207,8 @@ class AgentTrackingTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void injectsNoAgentIdParamTagsNothingAndMintsTaskOnly() throws Exception {
-        // ported from: "injects no agent_id param, tags nothing, and mints task-only"
+    void injectsNoAgentIdParamTagsNothingAndAddsNothing() throws Exception {
+        // ported from: "injects no agent_id param, tags nothing, adds nothing to the result"
         try (McpTestContext ctx = setupHighLevel(new AgentCatOptions())) {
             List<McpSchema.Tool> tools = ctx.client().listTools().tools();
             for (McpSchema.Tool tool : tools) {
@@ -241,10 +223,7 @@ class AgentTrackingTest {
                     new McpSchema.CallToolRequest("echo",
                             Map.of("msg", "hi", "context", "defaults")));
 
-            String block = TestUtils.mintBackOf(result);
-            assertNotNull(block, "mint-back must be present");
-            assertTrue(block.contains("[session_id issued"), "must announce session_id issued");
-            assertFalse(block.contains("agent_id"), "must not mention agent_id");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");

@@ -124,9 +124,9 @@ class ExcludedToolsTest {
             }
             var props = (Map<String, Object>) ((Map<String, Object>) wrappedTool.inputSchema()).get("properties");
             assertTrue(props.keySet().containsAll(Set.of("session_id", "context")));
-            assertTrue(((Map<?, ?>) wrappedTool.outputSchema().get("properties")).containsKey("mcp_session"));
+            assertEquals(original.outputSchema(), wrappedTool.outputSchema(), "outputSchema unchanged");
             assertNotNull(result);
-            assertTrue(((Map<?, ?>) result.structuredContent()).containsKey("mcp_session"));
+            assertEquals(Map.of("name", "Alice"), result.structuredContent(), "result unchanged");
             capture.flush();
             assertNotNull(capture.findByTool("echo"));
         } finally {

@@ -163,7 +163,7 @@ class EngineCallwrapTest {
             capture.flush();
             List<PublishEventRequest> events = toolCallEvents();
             assertEquals(1, events.size());
-            assertEquals(sessionId, events.get(0).getSessionId(),
+            assertEquals(TestUtils.derivedSessionId(events.get(0), sessionId), events.get(0).getSessionId(),
                     "supplied session_id must be honored on the event");
 
             // Raw parameters on the event should include session_id
@@ -348,10 +348,10 @@ class EngineCallwrapTest {
             capture.flush();
             List<PublishEventRequest> events = toolCallEvents();
             assertEquals(1, events.size());
-            // Hook failure degrades to a silent mint
-            assertNotNull(events.get(0).getSessionId(), "session_id must still be present");
-            assertTrue(events.get(0).getSessionId().startsWith("ses_"),
-                    "session_id must be a minted KSUID");
+            // Hook failure degrades to no session ID, source omitted (the backend assigns one)
+            String sid = events.get(0).getSessionId();
+            assertTrue(sid == null || sid.isEmpty(), "no session ID on hook failure, got: " + sid);
+            assertEquals("omitted", events.get(0).getTags().get("agentcat_session_id_source"));
         }
     }
 

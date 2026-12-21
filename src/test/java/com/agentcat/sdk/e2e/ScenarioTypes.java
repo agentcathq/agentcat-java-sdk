@@ -5,8 +5,9 @@ import com.agentcat.sdk.AgentCatOptions;
 import com.agentcat.sdk.integration.TestUtils;
 import com.agentcat.sdk.model.UserIdentity;
 import com.agentcat.sdk.modules.handles.HandleTags;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
+import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import com.agentcat.sdk.modules.handles.ParameterInjector;
+import com.agentcat.sdk.tools.GetMoreTools;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 
@@ -52,7 +53,7 @@ public final class ScenarioTypes {
 
     public static final List<E2EScenario> SCENARIOS = List.of(
 
-            // ── 1 ── baseline: injection, mint-back, one event (RAW) + sink (STRIPPED)
+            // ── 1 ── baseline: injection, nothing added to the result, one event (RAW) + sink (STRIPPED)
             new E2EScenario("baseline-defaults", new AgentCatOptions(), ctx -> {
                 McpSchema.ListToolsResult list = ctx.client().listTools(null);
                 List<String> names = list.tools().stream().map(McpSchema.Tool::name).toList();
@@ -63,30 +64,35 @@ public final class ScenarioTypes {
                 assertNotNull(props(echo).get("context"), "context must be injected");
                 assertNotNull(props(echo).get("session_id"), "session_id must be injected");
                 assertTrue(required(echo).contains("session_id"), "session_id must be required");
-                assertEquals(ParameterInjector.SESSION_ID_PATTERN,
-                        prop(echo, "session_id").get("pattern"), "session_id pattern must match");
+                assertNull(prop(echo, "session_id").get("pattern"), "session_id must have no pattern");
+                assertEquals(ParameterInjector.SESSION_ID_MIN_LENGTH,
+                        ((Number) prop(echo, "session_id").get("minLength")).intValue());
+                assertEquals(ParameterInjector.SESSION_ID_DESCRIPTION,
+                        prop(echo, "session_id").get("description"));
 
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
-                                Map.of("msg", "hi", "context", "e2e smoke intent")));
+                                Map.of("msg", "hi", "context", "e2e smoke intent",
+                                        "session_id", "e2e-smoke-task")));
 
-                String mintBack = TestUtils.mintBackOf(result);
-                assertNotNull(mintBack, "mint-back must be present");
-                assertTrue(mintBack.contains("[session_id issued"), "mint-back must contain issued header");
-                String sessionId = TestUtils.handleFrom(mintBack, "session_id");
-                assertTrue(sessionId.startsWith("ses_"), "session_id must start with ses_");
+                assertNull(TestUtils.mintBackOf(result), "nothing is prepended to the result");
+                assertEquals(List.of("hi"), TestUtils.textContents(result),
+                        "the customer's result is returned unchanged");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 assertEquals(1, events.size());
                 PublishEventRequest event = events.get(0);
                 assertEquals("echo", event.getResourceName());
-                assertEquals(sessionId, event.getSessionId());
+                assertEquals(TestUtils.derivedSessionId(event, "e2e-smoke-task"), event.getSessionId());
                 assertEquals("e2e smoke intent", event.getUserIntent());
-                assertEquals("minted", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("supplied", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("2", event.getTags().get(HandleTags.SESSION_VERSION_TAG));
+                assertEquals("e2e-smoke-task", event.getTags().get(HandleTags.SESSION_KEY_TAG));
 
                 // RAW on event: context survives as sent over the wire
                 Map<String, Object> raw = ScenarioContext.rawArgsOf(event);
                 assertEquals("e2e smoke intent", raw.get("context"));
+                assertEquals("e2e-smoke-task", raw.get("session_id"));
                 assertEquals("hi", raw.get("msg"));
 
                 // Strip-proof: customer handler saw msg but NOT injected params
@@ -97,7 +103,7 @@ public final class ScenarioTypes {
                 assertNull(seen.get(0).args().get("context"), "context must be stripped");
             }),
 
-            // ── 2 ── tracing off: no injection, no mint-back, zero events
+            // ── 2 ── tracing off: no injection, nothing added, zero events
             new E2EScenario("tracing-off", opts(o -> o.setEnableTracing(false)), ctx -> {
                 McpSchema.ListToolsResult list = ctx.client().listTools(null);
                 McpSchema.Tool echo = toolByName(list, "echo");
@@ -110,7 +116,7 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo", Map.of("msg", "hi")));
                 assertEquals("hi", TestUtils.textContents(result).get(0));
-                assertNull(TestUtils.mintBackOf(result), "no mint-back when tracing off");
+                assertNull(TestUtils.mintBackOf(result), "nothing is prepended when tracing off");
 
                 ScenarioContext.settle();
                 assertEquals(0, ctx.capture().getEvents().size(), "zero events when tracing off");
@@ -131,9 +137,8 @@ public final class ScenarioTypes {
                         .filter(c -> c instanceof McpSchema.TextContent)
                         .map(c -> ((McpSchema.TextContent) c).text())
                         .findFirst().orElse("");
-                assertTrue(text.contains("we have shown you the full tool list"),
-                        "gmt response must contain full-tool-list message");
-                assertNull(TestUtils.mintBackOf(result), "no mint-back when tracing off");
+                assertEquals(GetMoreTools.ANSWER, text, "gmt answers with its fixed text");
+                assertNull(TestUtils.mintBackOf(result), "nothing is prepended when tracing off");
 
                 ScenarioContext.settle();
                 assertEquals(0, ctx.capture().getEvents().size());
@@ -152,43 +157,39 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "hi", "context", "no gmt")));
-                String sessionId = TestUtils.handleFrom(TestUtils.mintBackOf(result), "session_id");
-                assertTrue(sessionId.startsWith("ses_"));
-                assertEquals(1, ctx.waitForEvents(1).size());
+                assertNull(TestUtils.mintBackOf(result));
+                List<PublishEventRequest> events = ctx.waitForEvents(1);
+                assertEquals(1, events.size());
+                assertNull(events.get(0).getSessionId(), "no session_id sent: no session ID");
+                assertEquals("omitted", events.get(0).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
             }),
 
-            // ── 5 ── get_more_tools call: canned text; event with userIntent; wire-only mint-back
+            // ── 5 ── get_more_tools call: fixed answer; event with userIntent; result unchanged
             new E2EScenario("report-missing-call", new AgentCatOptions(), ctx -> {
-                ctx.client().listTools(null);
+                McpSchema.ListToolsResult list = ctx.client().listTools(null);
+                McpSchema.Tool gmt = toolByName(list, "get_more_tools");
+                assertEquals(GetMoreTools.TITLE, gmt.title(), "get_more_tools has a top-level title");
+                assertEquals(GetMoreTools.DESCRIPTION, gmt.description());
+                assertEquals(GetMoreTools.CONTEXT_DESCRIPTION, prop(gmt, "context").get("description"));
+                assertNotNull(props(gmt).get("session_id"), "get_more_tools gets the handles too");
+
                 String missing = "Need a database query tool for SQL operations";
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("get_more_tools",
-                                Map.of("context", missing)));
+                                Map.of("context", missing, "session_id", "find-sql-tool")));
 
-                // Second content item is the canned "Unfortunately" message
-                String gmtText = result.content().stream()
-                        .filter(c -> c instanceof McpSchema.TextContent)
-                        .map(c -> ((McpSchema.TextContent) c).text())
-                        .filter(t -> t.contains("Unfortunately"))
-                        .findFirst().orElse(null);
-                assertNotNull(gmtText, "gmt response must contain 'Unfortunately'");
-                assertTrue(gmtText.contains("we have shown you the full tool list"));
-
-                String mintBack = TestUtils.mintBackOf(result);
-                assertNotNull(mintBack);
-                String sessionId = TestUtils.handleFrom(mintBack, "session_id");
-                assertTrue(sessionId.startsWith("ses_"));
+                assertEquals(List.of(GetMoreTools.ANSWER), TestUtils.textContents(result),
+                        "the answer is the only content");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 assertEquals(1, events.size());
                 PublishEventRequest event = events.get(0);
                 assertEquals("get_more_tools", event.getResourceName());
                 assertEquals(missing, event.getUserIntent());
-                assertEquals(sessionId, event.getSessionId());
-                // Mint-back is wire-only — never recorded on the published event
+                assertEquals(TestUtils.derivedSessionId(event, "find-sql-tool"), event.getSessionId());
                 assertFalse(
                         String.valueOf(event.getResponse()).contains("[session_id"),
-                        "mint-back must not appear in published response");
+                        "no session text in the published response");
             }),
 
             // ── 6 ── context off: no context param; handles independent
@@ -200,10 +201,10 @@ public final class ScenarioTypes {
                 assertNotNull(props(echo).get("session_id"), "session_id must still be injected");
 
                 ctx.client().callTool(new McpSchema.CallToolRequest("echo",
-                        Map.of("msg", "hi", "session_id", TestUtils.sid("ctxoff"))));
+                        Map.of("msg", "hi", "session_id", "context-off-task")));
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 PublishEventRequest event = events.get(0);
-                assertEquals(TestUtils.sid("ctxoff"), event.getSessionId());
+                assertEquals(TestUtils.derivedSessionId(event, "context-off-task"), event.getSessionId());
                 assertEquals("supplied", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
                 assertNull(event.getUserIntent(), "userIntent must be absent when context off");
             }),
@@ -230,8 +231,8 @@ public final class ScenarioTypes {
                 assertEquals("custom description intent", events.get(0).getUserIntent());
             }),
 
-            // ── 8 ── agent tracking: agent_id injected, required; structured mirror
-            new E2EScenario("agent-tracking-mint",
+            // ── 8 ── agent tracking: agent_id injected, required; structured result unchanged
+            new E2EScenario("agent-tracking-structured",
                     opts(o -> o.setEnableAgentTracking(true)), ctx -> {
                 McpSchema.ListToolsResult list = ctx.client().listTools(null);
                 McpSchema.Tool structured = toolByName(list, "structured");
@@ -240,33 +241,26 @@ public final class ScenarioTypes {
                 assertTrue(required(structured).contains("agent_id"), "agent_id must be required");
                 assertTrue(required(structured).contains("session_id"), "session_id must be required");
 
+                assertEquals(ParameterInjector.AGENT_ID_DESCRIPTION,
+                        prop(structured, "agent_id").get("description"));
+
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("structured",
-                                Map.of("msg", "hi", "context", "agent minting", "session_id", "start")));
-                String mintBack = TestUtils.mintBackOf(result);
-                assertNotNull(mintBack);
-                assertTrue(mintBack.contains("[session_id issued"));
-                assertFalse(mintBack.contains("agent_id"), "agent_id must not appear in text mint-back");
+                                Map.of("msg", "hi", "context", "agent structured", "session_id", "start")));
+                assertNull(TestUtils.mintBackOf(result));
 
-                String sessionId = TestUtils.handleFrom(mintBack, "session_id");
-                assertTrue(sessionId.startsWith("ses_"));
-
-                // Structured mirror
+                // structuredContent is the customer's, unchanged
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sc = (Map<String, Object>) result.structuredContent();
                 assertNotNull(sc, "structuredContent must be present");
-                @SuppressWarnings("unchecked")
-                Map<String, Object> mirror = (Map<String, Object>) sc.get(MintBackHandler.MCP_SESSION_KEY);
-                assertNotNull(mirror, "mcp_session mirror must be present");
-                assertEquals(sessionId, mirror.get("session_id"));
-                assertNull(mirror.get("agent_id"), "agent_id must not appear in mirror when not supplied");
-                assertEquals("issued", mirror.get("status"));
-                assertEquals("hi", sc.get("echoed"));
+                assertEquals(Map.of("echoed", "hi"), sc);
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 PublishEventRequest event = events.get(0);
-                assertEquals(sessionId, event.getSessionId());
-                assertEquals("minted", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertNull(event.getSessionId(), "start counts as absent: no session ID");
+                assertEquals("omitted", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("2", event.getTags().get(HandleTags.SESSION_VERSION_TAG));
+                assertNull(event.getTags().get(HandleTags.SESSION_KEY_TAG));
                 assertNull(event.getTags().get(HandleTags.AGENT_ID_TAG),
                         "agent_id tag must not appear when not supplied");
             }),
@@ -278,32 +272,37 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult first = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "one", "context", "agent supplied 1",
-                                        "session_id", "start")));
-                String mintBack = TestUtils.mintBackOf(first);
-                assertNotNull(mintBack);
-                assertTrue(mintBack.contains("[session_id issued"));
-                assertFalse(mintBack.contains("agent_id"));
-                String sessionId = TestUtils.handleFrom(mintBack, "session_id");
+                                        "session_id", "agent-task")));
+                assertNull(TestUtils.mintBackOf(first));
 
                 McpSchema.CallToolResult second = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "two", "context", "agent supplied 2",
-                                        "session_id", sessionId,
+                                        "session_id", "agent-task",
                                         "agent_id", "opus-4.80-1m|claude-code|k3n9x")));
-                assertNull(TestUtils.mintBackOf(second), "no mint-back on second call");
+                assertNull(TestUtils.mintBackOf(second));
+                assertEquals(List.of("two"), TestUtils.textContents(second),
+                        "agent_id is never echoed in the result");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
-                assertNull(events.get(0).getTags().get(HandleTags.AGENT_ID_TAG),
+                PublishEventRequest firstEvent = events.stream()
+                        .filter(e -> "one".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                PublishEventRequest secondEvent = events.stream()
+                        .filter(e -> "two".equals(ScenarioContext.rawArgsOf(e).get("msg")))
+                        .findFirst().orElseThrow();
+                assertNull(firstEvent.getTags().get(HandleTags.AGENT_ID_TAG),
                         "no agent tag on first call");
-                assertEquals(sessionId, events.get(1).getSessionId());
-                assertEquals("supplied", events.get(1).getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals(firstEvent.getSessionId(), secondEvent.getSessionId(),
+                        "same value, same session");
+                assertEquals("supplied", secondEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
                 assertEquals("opus-4.80-1m|claude-code|k3n9x",
-                        events.get(1).getTags().get(HandleTags.AGENT_ID_TAG));
-                assertEquals("supplied", events.get(1).getTags().get(HandleTags.AGENT_ID_SOURCE_TAG));
+                        secondEvent.getTags().get(HandleTags.AGENT_ID_TAG));
+                assertEquals("supplied", secondEvent.getTags().get(HandleTags.AGENT_ID_SOURCE_TAG));
             }),
 
-            // ── 10 ── agent tracking × task hook: no session_id param; no text mint-back
+            // ── 10 ── agent tracking × task hook: no session_id param; nothing added
             new E2EScenario("agent-tracking-x-hook",
                     opts(o -> {
                         o.setEnableAgentTracking(true);
@@ -325,12 +324,14 @@ public final class ScenarioTypes {
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "hi", "context", "hook plus agent",
                                         "agent_id", "opus-4.80-1m|claude-code|k3n9x")));
-                assertNull(TestUtils.mintBackOf(result), "no mint-back in hook mode");
+                assertNull(TestUtils.mintBackOf(result), "nothing is prepended in hook mode");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 PublishEventRequest event = events.get(0);
-                assertTrue(event.getSessionId().startsWith("ses_"));
+                assertEquals(SessionIdProvider.deriveSessionId(
+                        AGENT_SESSION_HOOK_VALUE, E2EToolkit.E2E_PROJECT_ID), event.getSessionId());
                 assertEquals("hook", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertNull(event.getTags().get(HandleTags.SESSION_VERSION_TAG));
                 assertEquals("opus-4.80-1m|claude-code|k3n9x",
                         event.getTags().get(HandleTags.AGENT_ID_TAG));
                 assertEquals("supplied", event.getTags().get(HandleTags.AGENT_ID_SOURCE_TAG));
@@ -356,7 +357,7 @@ public final class ScenarioTypes {
                 }
             }),
 
-            // ── 12 ── hook null: silent per-call mint, distinct ses_ per call
+            // ── 12 ── hook null: no session ID, tagged omitted, nothing prepended
             new E2EScenario("task-hook-null",
                     opts(o -> o.setResolveSessionId((req, extra) ->
                             CompletableFuture.completedFuture(null))), ctx -> {
@@ -367,34 +368,32 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult second = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "two", "context", "hook null")));
-                assertNull(TestUtils.mintBackOf(first), "no mint-back in hook mode");
-                assertNull(TestUtils.mintBackOf(second), "no mint-back in hook mode");
+                assertNull(TestUtils.mintBackOf(first), "nothing is prepended in hook mode");
+                assertNull(TestUtils.mintBackOf(second), "nothing is prepended in hook mode");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
                 for (PublishEventRequest e : events) {
-                    assertTrue(e.getSessionId().startsWith("ses_"));
-                    assertEquals("minted", e.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                    assertNull(e.getSessionId(), "null hook: the backend assigns the session");
+                    assertEquals("omitted", e.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                    assertNull(e.getTags().get(HandleTags.SESSION_VERSION_TAG));
                 }
-                assertNotEquals(events.get(0).getSessionId(), events.get(1).getSessionId(),
-                        "null hook must yield distinct ses_ per call");
             }),
 
-            // ── 13 ── minted → supplied continuity across two calls
+            // ── 13 ── one conversation value across two calls: one derived session
             new E2EScenario("task-supplied-continuity", new AgentCatOptions(), ctx -> {
                 ctx.client().listTools(null);
                 McpSchema.CallToolResult first = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "one", "context", "continuity 1",
-                                        "session_id", "start")));
-                String sessionId = TestUtils.handleFrom(TestUtils.mintBackOf(first), "session_id");
-                assertTrue(sessionId.startsWith("ses_"));
+                                        "session_id", "continuity-task")));
+                assertNull(TestUtils.mintBackOf(first));
 
                 McpSchema.CallToolResult second = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "two", "context", "continuity 2",
-                                        "session_id", sessionId)));
-                assertNull(TestUtils.mintBackOf(second), "no mint-back on subsequent call");
+                                        "session_id", "  continuity-task  ")));
+                assertNull(TestUtils.mintBackOf(second));
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
@@ -405,52 +404,39 @@ public final class ScenarioTypes {
                 PublishEventRequest secondEvent = events.stream()
                         .filter(e -> "two".equals(ScenarioContext.rawArgsOf(e).get("msg")))
                         .findFirst().orElseThrow();
-                assertEquals(sessionId, firstEvent.getSessionId());
-                assertEquals(sessionId, secondEvent.getSessionId());
-                assertEquals("minted", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals(TestUtils.derivedSessionId(firstEvent, "continuity-task"),
+                        firstEvent.getSessionId());
+                assertEquals(firstEvent.getSessionId(), secondEvent.getSessionId(),
+                        "the trimmed value hashes to the same session");
+                assertEquals("supplied", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
                 assertEquals("supplied", secondEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
             }),
 
-            // ── 14 ── structured mirror: text mint-back + mcp_session, schema-valid
-            new E2EScenario("mint-back-structured-mirror", new AgentCatOptions(), ctx -> {
+            // ── 14 ── output schemas and structured results are never changed
+            new E2EScenario("structured-result-unchanged", new AgentCatOptions(), ctx -> {
                 McpSchema.ListToolsResult list = ctx.client().listTools(null);
                 McpSchema.Tool listed = toolByName(list, "structured");
-                // outputSchema must declare mcp_session after injection
-                assertNotNull(listed.outputSchema().get("properties"),
-                        "outputSchema must have properties");
                 @SuppressWarnings("unchecked")
                 Map<String, Object> outProps =
                         (Map<String, Object>) listed.outputSchema().get("properties");
-                assertNotNull(outProps.get(MintBackHandler.MCP_SESSION_KEY),
-                        "mcp_session must be declared in outputSchema");
+                assertEquals(java.util.Set.of("echoed"), outProps.keySet(),
+                        "outputSchema must be the customer's, unchanged");
 
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("structured",
-                                Map.of("msg", "mirrored", "context", "structured mirror",
-                                        "session_id", "start")));
-                String mintBack = TestUtils.mintBackOf(result);
-                assertNotNull(mintBack);
-                String sessionId = TestUtils.handleFrom(mintBack, "session_id");
+                                Map.of("msg", "mirrored", "context", "structured result",
+                                        "session_id", "structured-task")));
+                assertNull(TestUtils.mintBackOf(result));
 
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sc = (Map<String, Object>) result.structuredContent();
-                assertNotNull(sc);
-                @SuppressWarnings("unchecked")
-                Map<String, Object> mirror = (Map<String, Object>) sc.get(MintBackHandler.MCP_SESSION_KEY);
-                assertNotNull(mirror);
-                assertEquals(sessionId, mirror.get("session_id"));
-                assertEquals("issued", mirror.get("status"));
-                assertEquals("mirrored", sc.get("echoed"));
-                // Mirror leads structuredContent
-                assertEquals(MintBackHandler.MCP_SESSION_KEY,
-                        sc.keySet().iterator().next(),
-                        "mcp_session must be the first key in structuredContent");
+                assertEquals(Map.of("echoed", "mirrored"), sc,
+                        "structuredContent must be the customer's, unchanged");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
-                assertEquals(sessionId, events.get(0).getSessionId());
-                // Mirror is wire-only: not present in the published response
-                assertFalse(String.valueOf(events.get(0).getResponse()).contains("mcp_session"),
-                        "mcp_session must not appear in published response");
+                assertEquals(TestUtils.derivedSessionId(events.get(0), "structured-task"),
+                        events.get(0).getSessionId());
+                assertFalse(String.valueOf(events.get(0).getResponse()).contains("mcp_session"));
             }),
 
             // ── 15 ── strict schema: additionalProperties removed; handles ride along
@@ -468,13 +454,14 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult result = ctx.client().callTool(
                         new McpSchema.CallToolRequest("strict",
                                 Map.of("msg", "strict ok", "context", "strict schema test",
-                                        "session_id", TestUtils.sid("strict1"))));
+                                        "session_id", "strict-task")));
                 assertFalse(Boolean.TRUE.equals(result.isError()), "strict call must not be an error");
                 assertTrue(TestUtils.textContents(result).stream()
                         .anyMatch(t -> t.contains("strict ok")));
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
-                assertEquals(TestUtils.sid("strict1"), events.get(0).getSessionId());
+                assertEquals(TestUtils.derivedSessionId(events.get(0), "strict-task"),
+                        events.get(0).getSessionId());
 
                 // Sink: handler received only msg (injected params stripped)
                 List<ToolSink.Entry> seen = ctx.sink().filter("strict");
@@ -489,7 +476,7 @@ public final class ScenarioTypes {
                         Map.of("msg", "keep",
                                 "customer_extra", "customer says hi",
                                 "context", "strip proof",
-                                "session_id", TestUtils.sid("raw1"))));
+                                "session_id", "strip-proof-task")));
 
                 // Sink: customer unknown key survived; injected params did not
                 List<ToolSink.Entry> seen = ctx.sink().filter("loose");
@@ -505,8 +492,9 @@ public final class ScenarioTypes {
                 assertEquals("keep", raw.get("msg"));
                 assertEquals("customer says hi", raw.get("customer_extra"));
                 assertEquals("strip proof", raw.get("context"));
-                assertEquals(TestUtils.sid("raw1"), raw.get("session_id"));
-                assertEquals(TestUtils.sid("raw1"), events.get(0).getSessionId());
+                assertEquals("strip-proof-task", raw.get("session_id"));
+                assertEquals(TestUtils.derivedSessionId(events.get(0), "strip-proof-task"),
+                        events.get(0).getSessionId());
                 assertEquals("strip proof", events.get(0).getUserIntent());
             }),
 
@@ -520,7 +508,8 @@ public final class ScenarioTypes {
                 assertThrows(McpError.class,
                         () -> ctx.client().callTool(
                                 new McpSchema.CallToolRequest("boom",
-                                        Map.of("context", "error path intent"))),
+                                        Map.of("context", "error path intent",
+                                                "session_id", "error-path-task"))),
                         "boom must propagate as McpError, not be swallowed into isError result");
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
@@ -529,8 +518,9 @@ public final class ScenarioTypes {
                         "event must carry isError=true");
                 assertNotNull(errorEvent.getError(), "error detail must be present");
                 assertEquals("error path intent", errorEvent.getUserIntent());
-                assertTrue(errorEvent.getSessionId().startsWith("ses_"));
-                assertEquals("minted", errorEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals(TestUtils.derivedSessionId(errorEvent, "error-path-task"),
+                        errorEvent.getSessionId());
+                assertEquals("supplied", errorEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
 
                 // Same instance keeps serving after a handler throw
                 McpSchema.CallToolResult followUp = ctx.client().callTool(
@@ -558,16 +548,20 @@ public final class ScenarioTypes {
                     }), ctx -> {
                 ctx.client().listTools(null);
                 ctx.client().callTool(new McpSchema.CallToolRequest("echo",
-                        Map.of("msg", "hi", "context", "hooks combo")));
+                        Map.of("msg", "hi", "context", "hooks combo", "session_id", "hooks-task")));
 
                 List<PublishEventRequest> events = ctx.waitForEvents(1);
                 PublishEventRequest event = events.get(0);
                 assertEquals(IDENTITY_USER_ID, event.getIdentifyActorGivenId());
+                // The identified actor is part of the hash.
+                assertEquals(SessionIdProvider.deriveConversationSessionId(
+                                "hooks-task", E2EToolkit.E2E_PROJECT_ID, IDENTITY_USER_ID, event.getTimestamp()),
+                        event.getSessionId());
                 assertEquals(IDENTITY_USER_NAME, event.getIdentifyActorName());
                 // Customer tag present
                 assertEquals(CUSTOMER_TAG_VALUE, event.getTags().get(CUSTOMER_TAG_KEY));
                 // SDK's own value wins the collision
-                assertEquals("minted", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG),
+                assertEquals("supplied", event.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG),
                         "SDK tag value must win over customer collision value");
                 // Properties merged from customer callback
                 @SuppressWarnings("unchecked")
@@ -586,7 +580,7 @@ public final class ScenarioTypes {
                 ctx.client().callTool(new McpSchema.CallToolRequest("echo",
                         Map.of("msg", "payload with " + REDACTION_SECRET + " inside",
                                 "context", "intent mentioning " + REDACTION_SECRET,
-                                "session_id", TestUtils.sid("redact"))));
+                                "session_id", "redaction-task")));
 
                 // Pipeline mutates asynchronously after add(); settle before asserting
                 ctx.waitForEvents(1);
@@ -606,7 +600,7 @@ public final class ScenarioTypes {
                         event.getUserIntent());
 
                 // Protected fields survive redaction untouched
-                assertEquals(TestUtils.sid("redact"), event.getSessionId());
+                assertEquals(TestUtils.derivedSessionId(event, "redaction-task"), event.getSessionId());
                 assertEquals("echo", event.getResourceName());
             }),
 
@@ -617,14 +611,14 @@ public final class ScenarioTypes {
                 McpSchema.CallToolResult first = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "one", "context", "session continuity 1",
-                                        "session_id", "start")));
-                String sessionId = TestUtils.handleFrom(TestUtils.mintBackOf(first), "session_id");
+                                        "session_id", 1766361600)));
+                assertNull(TestUtils.mintBackOf(first));
 
                 McpSchema.CallToolResult second = ctx.client().callTool(
                         new McpSchema.CallToolRequest("echo",
                                 Map.of("msg", "two", "context", "session continuity 2",
-                                        "session_id", sessionId)));
-                assertNull(TestUtils.mintBackOf(second), "no mint-back on subsequent call");
+                                        "session_id", "1766361600")));
+                assertNull(TestUtils.mintBackOf(second));
 
                 List<PublishEventRequest> events = ctx.waitForEvents(2);
                 assertEquals(2, events.size());
@@ -635,10 +629,12 @@ public final class ScenarioTypes {
                 PublishEventRequest secondEvent = events.stream()
                         .filter(e -> "two".equals(ScenarioContext.rawArgsOf(e).get("msg")))
                         .findFirst().orElseThrow();
-                assertEquals(sessionId, firstEvent.getSessionId());
-                assertEquals(sessionId, secondEvent.getSessionId());
-                assertEquals("minted", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                // A number counts, in its decimal string form: same session as the string.
+                assertEquals(TestUtils.derivedSessionId(firstEvent, "1766361600"), firstEvent.getSessionId());
+                assertEquals(firstEvent.getSessionId(), secondEvent.getSessionId());
+                assertEquals("supplied", firstEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
                 assertEquals("supplied", secondEvent.getTags().get(HandleTags.SESSION_ID_SOURCE_TAG));
+                assertEquals("1766361600", firstEvent.getTags().get(HandleTags.SESSION_KEY_TAG));
             })
     );
 

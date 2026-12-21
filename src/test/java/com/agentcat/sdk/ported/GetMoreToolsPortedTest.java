@@ -77,8 +77,9 @@ class GetMoreToolsPortedTest {
         assertNotNull(spec);
         assertNotNull(spec.tool());
         assertEquals("get_more_tools", spec.tool().name());
-        assertTrue(spec.tool().description().contains("Check for additional tools"),
-                "get_more_tools description must mention 'Check for additional tools'");
+        assertTrue(GetMoreTools.DESCRIPTION.equals(spec.tool().description()),
+                "get_more_tools description must be the Appendix A.4 text");
+        assertEquals(GetMoreTools.TITLE, spec.tool().title());
     }
 
     @Test
@@ -136,8 +137,9 @@ class GetMoreToolsPortedTest {
                     .orElseThrow(() -> new AssertionError("get_more_tools not found in listing"));
 
             assertNotNull(gmt);
-            assertTrue(gmt.description().contains("Check for additional tools"),
-                    "description must contain 'Check for additional tools'");
+            assertTrue(GetMoreTools.DESCRIPTION.equals(gmt.description()),
+                    "description must be the Appendix A.4 text");
+            assertEquals(GetMoreTools.TITLE, gmt.title());
 
             Map<String, Object> props = (Map<String, Object>) gmt.inputSchema().get("properties");
             assertNotNull(props.get("context"), "get_more_tools must have context property");
@@ -178,7 +180,7 @@ class GetMoreToolsPortedTest {
 
             assertNotNull(result);
             List<String> text = TestUtils.textContents(result);
-            assertTrue(text.stream().anyMatch(t -> t.contains("we have shown you the full tool list")),
+            assertTrue(text.stream().anyMatch(t -> t.equals(GetMoreTools.ANSWER)),
                     "get_more_tools must return the canned acknowledgement");
 
             capture.flush();
@@ -187,8 +189,9 @@ class GetMoreToolsPortedTest {
             assertEquals("get_more_tools", event.getResourceName());
             assertEquals(missingDescription, event.getUserIntent(),
                     "userIntent must be the context argument");
-            assertTrue(event.getSessionId() != null && event.getSessionId().startsWith("ses_"),
-                    "event must have a ses_ session ID");
+            assertTrue(event.getSessionId() == null || event.getSessionId().isEmpty(),
+                    "no session_id sent: the backend assigns the session");
+            assertEquals("omitted", event.getTags().get("agentcat_session_id_source"));
         }
     }
 

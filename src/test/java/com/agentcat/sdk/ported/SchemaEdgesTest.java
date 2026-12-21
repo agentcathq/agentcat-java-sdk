@@ -164,9 +164,10 @@ class SchemaEdgesTest {
             assertNotNull(props.get("agent_id"),   "agent_id must be injected");
             assertNotNull(props.get("context"),    "context must be injected");
 
-            // session_id carries the validation pattern
+            // session_id carries minLength and no pattern
             Map<String, Object> sessionIdProp = (Map<String, Object>) props.get("session_id");
-            assertEquals(ParameterInjector.SESSION_ID_PATTERN, sessionIdProp.get("pattern"));
+            assertNull(sessionIdProp.get("pattern"));
+            assertEquals(ParameterInjector.SESSION_ID_MIN_LENGTH, sessionIdProp.get("minLength"));
 
             List<String> required = (List<String>) schema.get("required");
             assertNotNull(required);
@@ -186,8 +187,8 @@ class SchemaEdgesTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void outputSchemaDeclaredToolGetsAdditionalMcpSessionOnListing() throws Exception {
-        // ported from: "declares mcp_session in a listed plain-object outputSchema"
+    void outputSchemaDeclaredToolIsListedUnchanged() throws Exception {
+        // ported from: "lists a plain-object outputSchema unchanged"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setEnableAgentTracking(true);
 
@@ -224,19 +225,13 @@ class SchemaEdgesTest {
             Map<String, Object> listedOutput = stats.outputSchema();
             assertNotNull(listedOutput, "outputSchema must be present in listing");
 
-            Map<String, Object> outProps = (Map<String, Object>) listedOutput.get("properties");
-            assertNotNull(outProps, "outputSchema must have properties");
+            assertEquals(outputSchema, listedOutput,
+                    "the listed outputSchema must be exactly the customer's: no mcp_session");
 
-            Map<String, Object> mcpSessionProp = (Map<String, Object>) outProps.get("mcp_session");
-            assertNotNull(mcpSessionProp, "mcp_session must be declared in outputSchema");
-            assertEquals("object", mcpSessionProp.get("type"));
-
-            // Sub-properties order: session_id, agent_id, status (mirrors TypeScript)
-            Map<String, Object> subProps = (Map<String, Object>) mcpSessionProp.get("properties");
-            assertNotNull(subProps);
-            assertEquals(List.of("session_id", "agent_id", "status"),
-                    List.copyOf(subProps.keySet()),
-                    "mcp_session sub-properties must be in order: session_id, agent_id, status");
+            // The structured result is returned unchanged too
+            McpSchema.CallToolResult result = ctx.client().callTool(
+                    new McpSchema.CallToolRequest("stats", Map.of("session_id", "conv-stats")));
+            assertNull(result.structuredContent(), "nothing is added to structuredContent");
         }
     }
 }

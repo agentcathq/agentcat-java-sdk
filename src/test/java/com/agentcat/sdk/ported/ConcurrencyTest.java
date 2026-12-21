@@ -129,12 +129,12 @@ class ConcurrencyTest {
             // Each event must keep its own attribution — no cross-contamination
             for (CallSpec c : calls) {
                 PublishEventRequest event = events.stream()
-                        .filter(e -> c.sessionId().equals(e.getSessionId()))
+                        .filter(e -> c.sessionId().equals(e.getTags().get(HandleTags.SESSION_KEY_TAG)))
                         .findFirst()
                         .orElse(null);
                 assertNotNull(event,
                         "event for session " + c.sessionId() + " (text=" + c.text() + ") must exist");
-                assertEquals(c.sessionId(), event.getSessionId(),
+                assertEquals(TestUtils.derivedSessionId(event, c.sessionId()), event.getSessionId(),
                         "session_id must not be clobbered for call " + c.text());
                 assertEquals(c.agentId(), event.getTags().get(HandleTags.AGENT_ID_TAG),
                         "agent_id must not be clobbered for call " + c.text());

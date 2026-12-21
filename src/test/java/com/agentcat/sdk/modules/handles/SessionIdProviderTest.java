@@ -1,40 +1,24 @@
 package com.agentcat.sdk.modules.handles;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests for {@link SessionIdProvider} — minting, derivation, and validation.
- *
- * <p>Includes exhaustive boundary and character-class tests for
- * {@link SessionIdProvider#isValid(String)} ported from {@code SessionIdValidationTest}.
+ * Tests for {@link SessionIdProvider} — event IDs and session ID derivation.
+ * The Appendix B vectors live in {@code ConversationSessionIdTest}.
  */
 class SessionIdProviderTest {
 
     private static final String SES_REGEX = "^ses_[0-9A-Za-z]{27}$";
 
-    // ── newSessionId ────────────────────────────────────────────────────────────
+    // ── newEventId ──────────────────────────────────────────────────────────────
 
     @Test
-    void newSessionIdMatchesExpectedFormat() {
-        String id = SessionIdProvider.newSessionId();
-        assertTrue(id.matches(SES_REGEX), "newSessionId() must match ^ses_[0-9A-Za-z]{27}$, got: " + id);
-    }
-
-    @Test
-    void newSessionIdHasCorrectTotalLength() {
-        String id = SessionIdProvider.newSessionId();
-        assertEquals(31, id.length(), "ses_ (4) + 27 chars = 31 total");
-    }
-
-    @Test
-    void twoNewSessionIdsAreDifferent() {
-        String id1 = SessionIdProvider.newSessionId();
-        String id2 = SessionIdProvider.newSessionId();
-        assertNotEquals(id1, id2, "consecutive newSessionId() calls must return distinct values");
+    void newEventIdMatchesExpectedFormat() {
+        String id = SessionIdProvider.newEventId();
+        assertTrue(id.matches("^evt_[0-9A-Za-z]{27}$"), "got: " + id);
+        assertNotEquals(id, SessionIdProvider.newEventId());
     }
 
     // ── deriveSessionId ─────────────────────────────────────────────────────────
@@ -75,122 +59,51 @@ class SessionIdProviderTest {
                 "derived id must match ses_ format, got: " + result);
     }
 
-    // ── isValid ─────────────────────────────────────────────────────────────────
+    // ── deriveConversationSessionId ─────────────────────────────────────────────
 
     @Test
-    void isValidAcceptsWellFormedLowercaseId() {
-        assertTrue(SessionIdProvider.isValid("ses_" + "a".repeat(27)));
+    void conversationSessionIdMatchesSesFormat() {
+        String result = SessionIdProvider.deriveConversationSessionId("fix-login-bug", "proj_1", null,
+                java.time.OffsetDateTime.parse("2026-12-21T10:00:00Z"));
+        assertTrue(result.matches(SES_REGEX), "got: " + result);
     }
 
     @Test
-    void isValidAcceptsNewSessionId() {
-        assertTrue(SessionIdProvider.isValid(SessionIdProvider.newSessionId()));
+    void conversationSessionIdIsDifferentFromHookDerivation() {
+        java.time.OffsetDateTime t = java.time.OffsetDateTime.parse("2026-12-21T10:00:00Z");
+        assertNotEquals(SessionIdProvider.deriveSessionId("x", "p"),
+                SessionIdProvider.deriveConversationSessionId("x", "p", null, t));
     }
 
     @Test
-    void isValidAcceptsDerivedSessionId() {
-        assertTrue(SessionIdProvider.isValid(SessionIdProvider.deriveSessionId("x", "p")));
-    }
-
-    // ══════════════════════════════════════════════════════════════════════════
-    // isValid — exhaustive boundary and character-class tests
-    // (ported from SessionIdValidationTest)
-    // ══════════════════════════════════════════════════════════════════════════
-
-    // ── Valid inputs ─────────────────────────────────────────────────────────
-
-    @Test
-    void acceptsAllUppercase27CharSuffix() {
-        assertTrue(SessionIdProvider.isValid("ses_" + "A".repeat(27)));
+    void conversationSessionIdChangesWithTheUtcDay() {
+        assertNotEquals(
+                SessionIdProvider.deriveConversationSessionId("x", "p", null,
+                        java.time.OffsetDateTime.parse("2026-12-21T23:59:59Z")),
+                SessionIdProvider.deriveConversationSessionId("x", "p", null,
+                        java.time.OffsetDateTime.parse("2026-12-22T00:00:00Z")));
+        assertEquals(
+                SessionIdProvider.deriveConversationSessionId("x", "p", null,
+                        java.time.OffsetDateTime.parse("2026-12-21T00:00:00Z")),
+                SessionIdProvider.deriveConversationSessionId("x", "p", null,
+                        java.time.OffsetDateTime.parse("2026-12-21T23:59:59Z")));
     }
 
     @Test
-    void acceptsAllDigits27CharSuffix() {
-        assertTrue(SessionIdProvider.isValid("ses_" + "0".repeat(27)));
+    void conversationSessionIdChangesWithTheActor() {
+        java.time.OffsetDateTime t = java.time.OffsetDateTime.parse("2026-12-21T10:00:00Z");
+        assertNotEquals(
+                SessionIdProvider.deriveConversationSessionId("x", "p", "user-1", t),
+                SessionIdProvider.deriveConversationSessionId("x", "p", "user-2", t));
     }
 
-    // ── Invalid: wrong length ────────────────────────────────────────────────
+    // ── removed helpers ─────────────────────────────────────────────────────────
 
     @Test
-    void rejectsSuffixTooShort() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "a".repeat(26)));
-    }
-
-    @Test
-    void rejectsSuffixTooLong() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "a".repeat(28)));
-    }
-
-    @Test
-    void rejectsPrefixOnly() {
-        assertFalse(SessionIdProvider.isValid("ses_"));
-    }
-
-    // ── Invalid: wrong prefix / no prefix ───────────────────────────────────
-
-    @Test
-    void rejectsWrongPrefix() {
-        assertFalse(SessionIdProvider.isValid("task_" + "a".repeat(27)));
-    }
-
-    @Test
-    void rejectsNoPrefix() {
-        assertFalse(SessionIdProvider.isValid("2xF9kQm3rTvB8nLpYw7ZcHd4Ke1"));
-    }
-
-    // ── Invalid: bad characters ──────────────────────────────────────────────
-
-    @Test
-    void rejectsHyphensInSuffix() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "-".repeat(27)));
-    }
-
-    @Test
-    void rejectsSpaceInsideSuffix() {
-        // "ses_ " + 26 a's = prefix + space + 26 chars (length 31 but invalid char)
-        assertFalse(SessionIdProvider.isValid("ses_ " + "a".repeat(26)));
-    }
-
-    // ── Invalid: misc ────────────────────────────────────────────────────────
-
-    @Test
-    void rejectsEmptyString() {
-        assertFalse(SessionIdProvider.isValid(""));
-    }
-
-    @Test
-    void rejectsNull() {
-        assertFalse(SessionIdProvider.isValid(null));
-    }
-
-    @Test
-    void rejectsArbitraryAppSessionId() {
-        assertFalse(SessionIdProvider.isValid("my-app-session-42"));
-    }
-
-    // ── start sentinel is NOT a valid session id ─────────────────────────────
-
-    @Test
-    void rejectsStartSentinel() {
-        assertFalse(SessionIdProvider.isValid("start"),
-                "\"start\" is a sentinel, not a valid session id");
-    }
-
-    // ── Parameterized reject cases ───────────────────────────────────────────
-
-    @ParameterizedTest(name = "isValid(\"{0}\") must be false")
-    @ValueSource(strings = {
-            "ses_aaaaaaaaaaaaaaaaaaaaaaaaaa",     // 26-char suffix (too short, total 30)
-            "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaa",   // 28-char suffix (too long, total 32)
-            "ses_",
-            "task_aaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "ses_---------------------------",
-            "START",
-            "restart",
-            "my-app-session-42",
-            "2xF9kQm3rTvB8nLpYw7ZcHd4Ke1"
-    })
-    void rejectsInvalidIds(String id) {
-        assertFalse(SessionIdProvider.isValid(id), "expected isValid(\"" + id + "\") == false");
+    void noRandomSessionIdMintingOrValidationRemains() {
+        for (java.lang.reflect.Method m : SessionIdProvider.class.getDeclaredMethods()) {
+            assertNotEquals("newSessionId", m.getName());
+            assertNotEquals("isValid", m.getName());
+        }
     }
 }

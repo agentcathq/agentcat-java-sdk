@@ -1,5 +1,7 @@
 package com.agentcat.sdk.integration;
 
+import com.agentcat.api.model.PublishEventRequest;
+import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import io.modelcontextprotocol.spec.McpSchema;
 
 import java.io.IOException;
@@ -28,13 +30,14 @@ public final class TestUtils {
         return "ses_" + body;
     }
 
-    // ── Mint-back helpers ─────────────────────────────────────────────────────
+    // ── Session helpers ───────────────────────────────────────────────────────
 
     /**
-     * Extracts the SDK-authored {@code [session_id …]} text block from a
-     * {@code CallToolResult}. The block is prepended as the FIRST content element.
+     * Returns the {@code [session_id …]} text block of the earlier two-step handshake if a
+     * result carries one as its first content element. The SDK no longer adds it, so tests
+     * assert that this returns {@code null}.
      *
-     * @return the mint-back text, or {@code null} if absent
+     * @return the block text, or {@code null} if absent
      */
     public static String mintBackOf(McpSchema.CallToolResult result) {
         if (result == null || result.content() == null || result.content().isEmpty()) {
@@ -51,17 +54,12 @@ public final class TestUtils {
     }
 
     /**
-     * Reads {@code name: <value>} out of a mint-back block.
-     *
-     * <pre>handleFrom("[session_id issued: ses_abc…]", "session_id") → "ses_abc…"</pre>
+     * The session ID that the SDK derives for {@code value} on this event: from the event's
+     * project, identified actor and timestamp.
      */
-    public static String handleFrom(String mintBackText, String name) {
-        Matcher m = Pattern.compile(name + ": (\\S+)").matcher(mintBackText);
-        if (!m.find()) {
-            throw new IllegalArgumentException(
-                    "Handle '" + name + "' not found in mint-back: " + mintBackText);
-        }
-        return m.group(1);
+    public static String derivedSessionId(PublishEventRequest event, String value) {
+        return SessionIdProvider.deriveConversationSessionId(value, event.getProjectId(),
+                event.getIdentifyActorGivenId(), event.getTimestamp());
     }
 
     // ── Port utilities ────────────────────────────────────────────────────────
@@ -78,16 +76,12 @@ public final class TestUtils {
 
     // ── CallToolResult helpers ────────────────────────────────────────────────
 
-    /**
-     * Extracts all {@code TextContent} items from a result as a list of strings,
-     * excluding SDK-authored mint-back blocks.
-     */
+    /** Extracts all {@code TextContent} items from a result as a list of strings. */
     public static List<String> textContents(McpSchema.CallToolResult result) {
         if (result == null || result.content() == null) return List.of();
         return result.content().stream()
                 .filter(c -> c instanceof McpSchema.TextContent)
                 .map(c -> ((McpSchema.TextContent) c).text())
-                .filter(t -> t != null && !t.startsWith("[session_id"))
                 .toList();
     }
 }

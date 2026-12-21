@@ -164,13 +164,14 @@ class BasicServerTest {
             assertEquals("test server", serverInfo.name());
 
             // Server must still respond to tool calls after track()
-            // content[1]: content[0] is the mint-back block, content[1] is the handler response
+            // content[0] is the handler response: nothing is prepended
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("add_todo",
                             Map.of("text", "test after track",
                                    "context", "verifying server still works")));
             assertNotNull(result);
-            String toolText = ((McpSchema.TextContent) result.content().get(1)).text();
+            assertEquals(1, result.content().size(), "nothing is prepended to the result");
+            String toolText = ((McpSchema.TextContent) result.content().get(0)).text();
             assertTrue(toolText.contains("test after track"));
         }
     }
@@ -221,13 +222,13 @@ class BasicServerTest {
                     "context parameter type must be string");
             assertNotNull(props.get("data"), "original param 'data' must still be present");
 
-            // Call the new tool — content[1] is the handler response (content[0] is mint-back)
+            // Call the new tool — content[0] is the handler response (nothing is prepended)
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("new_tool_after_track",
                             Map.of("context", "Testing new tool after track",
                                    "data", "test data")));
             assertNotNull(result);
-            String toolText = ((McpSchema.TextContent) result.content().get(1)).text();
+            String toolText = ((McpSchema.TextContent) result.content().get(0)).text();
             assertTrue(toolText.contains("test data"));
         }
     }
@@ -282,14 +283,14 @@ class BasicServerTest {
             assertNotNull(props.get("a"), "original param 'a' must still be present");
             assertNotNull(props.get("b"), "original param 'b' must still be present");
 
-            // Call the tool — content[1] is the handler response (content[0] is mint-back)
+            // Call the tool — content[0] is the handler response (nothing is prepended)
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("calculator_add",
                             Map.of("context", "Testing calculator with shorthand syntax",
                                    "a", 5,
                                    "b", 3)));
             assertNotNull(result);
-            assertEquals("8", ((McpSchema.TextContent) result.content().get(1)).text());
+            assertEquals("8", ((McpSchema.TextContent) result.content().get(0)).text());
         }
     }
 
@@ -417,16 +418,16 @@ class BasicServerTest {
             assertNotNull(calcProps.get("context"),   "context must be injected into calculate");
             assertNotNull(calcProps.get("operation"), "operation must still be present");
 
-            // Call add — content[1] is the handler response (content[0] is mint-back)
+            // Call add — content[0] is the handler response (nothing is prepended)
             McpSchema.CallToolResult addResult = ctx.client().callTool(
                     new McpSchema.CallToolRequest("add",
                             Map.of("context", "Testing add with context",
                                    "a", 5,
                                    "b", 3)));
             assertNotNull(addResult);
-            assertEquals("8", ((McpSchema.TextContent) addResult.content().get(1)).text());
+            assertEquals("8", ((McpSchema.TextContent) addResult.content().get(0)).text());
 
-            // Call calculate with multiply — content[1] is the handler response (content[0] is mint-back)
+            // Call calculate with multiply — content[0] is the handler response (nothing is prepended)
             McpSchema.CallToolResult calcResult = ctx.client().callTool(
                     new McpSchema.CallToolRequest("calculate",
                             Map.of("context", "Testing calculate with context",
@@ -434,7 +435,7 @@ class BasicServerTest {
                                    "a", 4,
                                    "b", 7)));
             assertNotNull(calcResult);
-            assertEquals("28", ((McpSchema.TextContent) calcResult.content().get(1)).text());
+            assertEquals("28", ((McpSchema.TextContent) calcResult.content().get(0)).text());
         }
     }
 }

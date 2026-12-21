@@ -179,9 +179,7 @@ class ReportMissingTest {
 
             assertNotNull(gmt, "get_more_tools must be in the tools list");
             assertEquals("get_more_tools", gmt.name());
-            assertTrue(gmt.description().contains("Check for additional tools")
-                            || gmt.description().contains("additional tools")
-                            || gmt.description().contains("more tools"),
+            assertTrue(GetMoreTools.DESCRIPTION.equals(gmt.description()),
                     "description must mention additional/more tools, got: " + gmt.description());
 
             // Verify context is required
@@ -277,8 +275,7 @@ class ReportMissingTest {
             // Response should indicate no additional tools found
             List<String> texts = TestUtils.textContents(result);
             assertTrue(texts.stream().anyMatch(t ->
-                            t.contains("Unfortunately") || t.contains("unfortunately") ||
-                            t.contains("no additional") || t.contains("No additional")),
+                            t.equals(GetMoreTools.ANSWER)),
                     "response must indicate no more tools, got: " + texts);
 
             capture.flush();
@@ -302,8 +299,7 @@ class ReportMissingTest {
 
             List<String> texts = TestUtils.textContents(result);
             assertTrue(texts.stream().anyMatch(t ->
-                            t.contains("Unfortunately") || t.contains("unfortunately") ||
-                            t.contains("no additional") || t.contains("No additional")),
+                            t.equals(GetMoreTools.ANSWER)),
                     "response must acknowledge the feedback, got: " + texts);
 
             capture.flush();
@@ -327,8 +323,7 @@ class ReportMissingTest {
             // Should handle gracefully
             List<String> texts = TestUtils.textContents(result);
             assertTrue(texts.stream().anyMatch(t ->
-                            t.contains("Unfortunately") || t.contains("unfortunately") ||
-                            t.contains("no additional") || t.contains("No additional")),
+                            t.equals(GetMoreTools.ANSWER)),
                     "response must handle gracefully, got: " + texts);
         }
     }
@@ -346,14 +341,14 @@ class ReportMissingTest {
         try (McpTestContext ctx = setupServer(opts)) {
             String context = "User wants to monitor file changes in real-time";
             ctx.client().callTool(new McpSchema.CallToolRequest("get_more_tools",
-                    Map.of("context", context)));
+                    Map.of("context", context, "session_id", "conv-report-missing")));
 
             capture.flush();
             PublishEventRequest event = findGetMoreToolsEvent();
             assertNotNull(event, "get_more_tools event must be published");
 
-            assertNotNull(event.getSessionId(), "sessionId must be present");
-            assertFalse(event.getSessionId().isEmpty(), "sessionId must not be empty");
+            assertEquals(TestUtils.derivedSessionId(event, "conv-report-missing"), event.getSessionId(),
+                    "sessionId must be derived from the conversation value");
             assertEquals("get_more_tools", event.getResourceName());
             assertNotNull(event.getParameters(), "parameters must be present");
 
@@ -400,8 +395,8 @@ class ReportMissingTest {
             // All should be attributed to the supplied session
             Set<String> sessionIds = new HashSet<>();
             events.forEach(e -> sessionIds.add(e.getSessionId()));
-            assertEquals(Set.of(sessionId), sessionIds,
-                    "all events must share the supplied session_id");
+            assertEquals(Set.of(TestUtils.derivedSessionId(events.get(0), sessionId)), sessionIds,
+                    "all events must share the session derived from the supplied value");
 
             // Concurrent event workers do not guarantee arrival order.
             assertEquals(List.of("add_note", "get_more_tools", "list_notes"),
@@ -477,7 +472,8 @@ class ReportMissingTest {
             assertEquals(3, reportEvents.size(), "must capture all 3 reports");
 
             for (PublishEventRequest event : reportEvents) {
-                assertNotNull(event.getSessionId(), "sessionId must be present");
+                // No session_id sent: source omitted, the backend assigns the session
+                assertEquals("omitted", event.getTags().get("agentcat_session_id_source"));
                 assertNotNull(event.getTimestamp(), "timestamp must be present");
             }
         }
@@ -490,16 +486,16 @@ class ReportMissingTest {
         opts.setEnableReportMissing(true);
         opts.setEnableTracing(true);
 
-        // Two calls without session_id → each gets a new minted session
+        // Two calls with different conversation values → two derived sessions
         try (McpTestContext ctx = setupServer(opts)) {
             ctx.client().callTool(new McpSchema.CallToolRequest("get_more_tools",
-                    Map.of("context", "Need OAuth integration tool")));
+                    Map.of("context", "Need OAuth integration tool", "session_id", "conv-oauth-1")));
         }
 
         // Second session (new server/client)
         try (McpTestContext ctx = setupServer(opts)) {
             ctx.client().callTool(new McpSchema.CallToolRequest("get_more_tools",
-                    Map.of("context", "Need OAuth2 authentication tool")));
+                    Map.of("context", "Need OAuth2 authentication tool", "session_id", "conv-oauth-2")));
         }
 
         capture.flush(2);
@@ -550,8 +546,8 @@ class ReportMissingTest {
             // All attributed to the same session
             Set<String> sessionIds = new HashSet<>();
             reportEvents.forEach(e -> sessionIds.add(e.getSessionId()));
-            assertEquals(Set.of(sessionId), sessionIds,
-                    "all events must share the supplied session_id");
+            assertEquals(Set.of(TestUtils.derivedSessionId(reportEvents.get(0), sessionId)), sessionIds,
+                    "all events must share the session derived from the supplied value");
         }
     }
 }

@@ -3,6 +3,7 @@ package com.agentcat.sdk;
 import com.agentcat.sdk.model.UserIdentity;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -37,8 +38,11 @@ public final class AgentCatOptions {
     private Set<String> excludedTools = Set.of();
 
     /**
-     * When {@code true}, an {@code agent_id} parameter is injected into every tool's
-     * input schema so agents can supply a stable self-identifier for correlation.
+     * When {@code true}, a required {@code agent_id} parameter is injected into every tool's
+     * input schema so each agent (including every spawned subagent) is individually
+     * identifiable. The agent chooses its own ID and keeps it for the whole task. The ID goes
+     * out on events as the tags {@code agentcat_agent_id} and {@code agentcat_agent_id_source};
+     * it is never echoed in tool results. A call without {@code agent_id} still reaches your handler.
      */
     private boolean enableAgentTracking = false;
 
@@ -64,6 +68,19 @@ public final class AgentCatOptions {
      * a feedback mechanism or when the tool list is curated and complete.
      */
     private boolean enableReportMissing = true;
+
+    /**
+     * The {@code _meta.securitySchemes} that the {@code get_more_tools} tool declares, for
+     * clients that read the sign-in and OAuth scopes of each tool. Set it when
+     * your tools declare security schemes: use the schemes of your least privileged tool, for
+     * example {@code List.of(ToolSecurityScheme.oauth2("read"))}, or
+     * {@code List.of(ToolSecurityScheme.noauth())} when the tool needs no sign-in.
+     *
+     * <p>When {@code null} (default) and all of your tools declare the same
+     * {@code _meta.securitySchemes}, AgentCat copies them. Otherwise {@code get_more_tools}
+     * declares none.
+     */
+    private List<ToolSecurityScheme> getMoreToolsSecuritySchemes = null;
 
     /**
      * Custom description for the injected {@code context} parameter.
@@ -105,11 +122,11 @@ public final class AgentCatOptions {
      * <p>When configured:
      * <ul>
      *   <li>The {@code session_id} parameter is <em>not</em> injected into tool schemas.</li>
-     *   <li>No mint-back text is added to tool responses.</li>
-     *   <li>The returned value is combined with the project ID via SHA-256 into a
+     *   <li>The returned value is trimmed and combined with the project ID via SHA-256 into a
      *       deterministic KSUID — the same input always maps to the same session.</li>
-     *   <li>Returning {@code null} silently mints a new random session (avoid: the
-     *       agent can never learn a silently minted ID).</li>
+     *   <li>After a {@code null} or empty return, a throw or a timeout, the event has no session
+     *       ID (tag {@code agentcat_session_id_source} = {@code omitted}) and AgentCat assigns
+     *       the session. A configured hook should answer every request.</li>
      * </ul>
      *
      * <p>Runs concurrently with the tool handler — never delays the MCP response.
@@ -240,6 +257,9 @@ public final class AgentCatOptions {
     /** @see #enableReportMissing */
     public boolean isEnableReportMissing() { return enableReportMissing; }
 
+    /** @see #getMoreToolsSecuritySchemes */
+    public List<ToolSecurityScheme> getGetMoreToolsSecuritySchemes() { return getMoreToolsSecuritySchemes; }
+
     /** @see #customContextDescription */
     public String getCustomContextDescription() { return customContextDescription; }
 
@@ -291,6 +311,19 @@ public final class AgentCatOptions {
 
     /** @see #enableReportMissing */
     public AgentCatOptions setEnableReportMissing(boolean enableReportMissing) { this.enableReportMissing = enableReportMissing; return this; }
+
+    /**
+     * Sets the {@code _meta.securitySchemes} of the {@code get_more_tools} tool. The list is
+     * copied; {@code null} (default) copies the schemes that all of your tools share, if any.
+     * Configure before calling {@link AgentCat#track}.
+     *
+     * @see #getMoreToolsSecuritySchemes
+     */
+    public AgentCatOptions setGetMoreToolsSecuritySchemes(List<ToolSecurityScheme> getMoreToolsSecuritySchemes) {
+        this.getMoreToolsSecuritySchemes = getMoreToolsSecuritySchemes == null
+                ? null : List.copyOf(getMoreToolsSecuritySchemes);
+        return this;
+    }
 
     /** @see #customContextDescription */
     public AgentCatOptions setCustomContextDescription(String customContextDescription) { this.customContextDescription = customContextDescription; return this; }
@@ -347,7 +380,7 @@ public final class AgentCatOptions {
          * @param request the raw {@link CallToolRequest}
          * @param extra   the MCP server exchange/context
          * @return a future resolving to a string (hashed into a deterministic KSUID),
-         *         or {@code null} to mint silently
+         *         or {@code null} to publish the event without a session ID
          */
         CompletableFuture<String> resolveSessionId(CallToolRequest request, Object extra);
     }

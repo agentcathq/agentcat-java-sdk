@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Ported from: src/tests/handles-integration.test.ts
  *
- * Integration tests for session handle injection, stripping, and mint-back
+ * Integration tests for session handle injection, stripping, and session derivation
  * on a real low-level MCP server over HTTP (Jetty + McpTestContext).
  */
 class HandlesIntegrationTest {
@@ -110,10 +110,12 @@ class HandlesIntegrationTest {
             assertEquals(List.of("text", "session_id", "agent_id", "context"),
                     new ArrayList<>(props.keySet()));
 
-            // session_id carries the pattern constraint
+            // session_id carries minLength 8 and no pattern
             @SuppressWarnings("unchecked")
             Map<String, Object> sessionIdProp = (Map<String, Object>) props.get("session_id");
-            assertEquals(ParameterInjector.SESSION_ID_PATTERN, sessionIdProp.get("pattern"));
+            assertNull(sessionIdProp.get("pattern"));
+            assertEquals(ParameterInjector.SESSION_ID_MIN_LENGTH, sessionIdProp.get("minLength"));
+            assertEquals(ParameterInjector.SESSION_ID_DESCRIPTION, sessionIdProp.get("description"));
 
             // required array must match
             @SuppressWarnings("unchecked")
@@ -141,7 +143,7 @@ class HandlesIntegrationTest {
     }
 
     @Test
-    void mintBackIssuedOnFirstCallWithStartSentinel() throws Exception {
+    void startSentinelPublishesWithoutSessionIdAndAddsNothing() throws Exception {
         try (McpTestContext ctx = setupEcho(withAgentTracking()).ctx()) {
             ctx.client().listTools();
 
@@ -149,19 +151,16 @@ class HandlesIntegrationTest {
                     new McpSchema.CallToolRequest("echo",
                             Map.of("text", "hi", "context", "testing intent", "session_id", "start")));
 
-            String mintBack = TestUtils.mintBackOf(result);
-            assertNotNull(mintBack, "mint-back block must be prepended on first call");
-            assertTrue(mintBack.contains("[session_id issued"), "must contain issued header");
-            assertFalse(mintBack.contains("agent_id"), "no agent_id line when not supplied");
-
-            String sessionId = TestUtils.handleFrom(mintBack, "session_id");
-            assertTrue(sessionId.startsWith("ses_"), "minted id must start with ses_");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals(sessionId, event.getSessionId());
-            assertEquals("minted", event.getTags().get("agentcat_session_id_source"));
+            assertTrue(event.getSessionId() == null || event.getSessionId().isEmpty(),
+                    "omitted: the backend assigns the session");
+            assertEquals("omitted", event.getTags().get("agentcat_session_id_source"));
+            assertEquals("2", event.getTags().get("agentcat_session_version"));
+            assertFalse(event.getTags().containsKey("agentcat_session_key"));
             assertFalse(event.getTags().containsKey("agentcat_agent_id"),        "no agent_id tag when not supplied");
             assertFalse(event.getTags().containsKey("agentcat_agent_id_source"), "no agent_id_source tag when not supplied");
         }
@@ -200,29 +199,29 @@ class HandlesIntegrationTest {
     }
 
     @Test
-    void mintBackUnrecognizedWhenUnknownSessionIdSupplied() throws Exception {
-        // ported from: handles-integration — unrecognized session_id
+    void anyConversationValueIsHashedIntoTheSessionId() throws Exception {
+        // ported from: handles-integration — a free-form value is a conversation value
         try (McpTestContext ctx = setupEcho(withAgentTracking()).ctx()) {
             ctx.client().listTools();
 
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("echo",
-                            Map.of("text", "hi", "context", "test", "session_id", "totally-wrong-id")));
+                            Map.of("text", "hi", "context", "test", "session_id", "totally-free-form")));
 
-            String mintBack = TestUtils.mintBackOf(result);
-            assertNotNull(mintBack, "unrecognized session_id must get a mint-back block");
-            assertTrue(mintBack.contains("[session_id unrecognized"), "block must contain unrecognized header");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals("invalid", event.getTags().get("agentcat_session_id_source"));
+            assertEquals("supplied", event.getTags().get("agentcat_session_id_source"));
+            assertEquals("totally-free-form", event.getTags().get("agentcat_session_key"));
+            assertEquals(TestUtils.derivedSessionId(event, "totally-free-form"), event.getSessionId());
         }
     }
 
     @Test
-    void activeStatusWhenRecognizedSessionIdSupplied() throws Exception {
-        // ported from: handles-integration — echoed handles are reused verbatim with no mint-back
+    void suppliedValueAndAgentIdAreTaggedWithNothingAdded() throws Exception {
+        // ported from: handles-integration — supplied handles: derived session, agent tags
         try (McpTestContext ctx = setupEcho(withAgentTracking()).ctx()) {
             ctx.client().listTools();
 
@@ -233,12 +232,12 @@ class HandlesIntegrationTest {
                                    "session_id", sessionId,
                                    "agent_id", "opus-4.80-1m|claude-code|k3n9x")));
 
-            assertNull(TestUtils.mintBackOf(result), "supplied session must not produce mint-back");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             assertEquals("supplied", event.getTags().get("agentcat_session_id_source"));
             assertEquals("opus-4.80-1m|claude-code|k3n9x", event.getTags().get("agentcat_agent_id"));
             assertEquals("supplied", event.getTags().get("agentcat_agent_id_source"));
@@ -247,7 +246,7 @@ class HandlesIntegrationTest {
 
     @Test
     void errorsFromToolHandlerArePublishedAsIsErrorEvents() throws Exception {
-        // ported from: handles-integration — prepends the mint-back on isError results too
+        // ported from: handles-integration — isError results are also returned unchanged
         try (McpTestContext ctx = setupEcho(withAgentTracking()).ctx()) {
             ctx.client().listTools();
 
@@ -256,16 +255,13 @@ class HandlesIntegrationTest {
                             Map.of("text", "explode", "context", "test")));
 
             assertTrue(Boolean.TRUE.equals(result.isError()), "result must be isError");
-            String mintBack = TestUtils.mintBackOf(result);
-            assertNotNull(mintBack, "mint-back must still be prepended on error");
-            assertTrue(mintBack.contains("[session_id issued"), "mint-back must contain issued header");
-            assertFalse(mintBack.contains("agent_id"), "no agent_id line when not supplied");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended on error either");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
             assertTrue(Boolean.TRUE.equals(event.getIsError()), "event must have isError=true");
-            assertEquals("minted", event.getTags().get("agentcat_session_id_source"));
+            assertEquals("omitted", event.getTags().get("agentcat_session_id_source"));
         }
     }
 
@@ -278,12 +274,12 @@ class HandlesIntegrationTest {
             String sessionId = TestUtils.sid("parent");
             McpSchema.CallToolResult result = ctx.client().callTool(new McpSchema.CallToolRequest("echo",
                     Map.of("text", "hi", "context", "test", "session_id", sessionId)));
-            assertNull(TestUtils.mintBackOf(result), "supplied session must not produce mint-back");
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("echo");
             assertNotNull(event);
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             assertEquals("supplied", event.getTags().get("agentcat_session_id_source"));
             // no agent_id supplied → no agent tags
             assertNull(event.getTags().get("agentcat_agent_id"));
@@ -292,24 +288,33 @@ class HandlesIntegrationTest {
     }
 
     @Test
-    void concurrentCallsWithDifferentSessionsDontClobber() throws Exception {
-        // Two independent "start" calls must mint two different session IDs
+    void concurrentCallsWithDifferentValuesDontClobber() throws Exception {
+        // Two calls with different conversation values must derive two different session IDs,
+        // and two calls with the same value must derive the same one.
         try (McpTestContext ctx = setupEcho(withAgentTracking()).ctx()) {
             ctx.client().listTools();
 
-            McpSchema.CallToolResult r1 = ctx.client().callTool(
-                    new McpSchema.CallToolRequest("echo",
-                            Map.of("text", "first", "context", "test", "session_id", "start")));
-            McpSchema.CallToolResult r2 = ctx.client().callTool(
-                    new McpSchema.CallToolRequest("echo",
-                            Map.of("text", "second", "context", "test", "session_id", "start")));
+            for (String[] call : new String[][] {{"first", "conv-a"}, {"second", "conv-b"}, {"third", "conv-a"}}) {
+                ctx.client().callTool(new McpSchema.CallToolRequest("echo",
+                        Map.of("text", call[0], "context", "test", "session_id", call[1])));
+            }
 
-            String id1 = TestUtils.handleFrom(TestUtils.mintBackOf(r1), "session_id");
-            String id2 = TestUtils.handleFrom(TestUtils.mintBackOf(r2), "session_id");
-
-            assertTrue(id1.startsWith("ses_"));
-            assertTrue(id2.startsWith("ses_"));
-            assertNotEquals(id1, id2, "two independent start calls must produce different session IDs");
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10))
+                    .until(() -> capture.getEvents().stream()
+                            .filter(e -> "echo".equals(e.getResourceName())).count() >= 3);
+            List<PublishEventRequest> events = capture.getEvents().stream()
+                    .filter(e -> "echo".equals(e.getResourceName())).toList();
+            assertEquals(3, events.size());
+            java.util.Map<String, String> byKey = new java.util.HashMap<>();
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (PublishEventRequest e : events) {
+                String key = e.getTags().get("agentcat_session_key");
+                assertEquals(TestUtils.derivedSessionId(e, key), e.getSessionId());
+                String prev = byKey.putIfAbsent(key, e.getSessionId());
+                if (prev != null) assertEquals(prev, e.getSessionId(), "same value, same session");
+                ids.add(e.getSessionId());
+            }
+            assertEquals(2, ids.size(), "two values, two sessions");
         }
     }
 }

@@ -27,8 +27,6 @@ public final class StatelessToolCallWrapper extends ToolCallWrapper {
     private final InjectedParamsRegistry registry = new InjectedParamsRegistry();
     /** Tracks tools whose schema declares its own {@code session_id} (customer's, not ours). */
     private final DeclaredSessionParamsRegistry declaredSessionParams = new DeclaredSessionParamsRegistry();
-    /** Tracks tools whose outputSchema was extended with mcp_session. */
-    private final OutputInjectionRegistry outputRegistry = new OutputInjectionRegistry();
 
     /**
      * @param projectId     AgentCat project identifier
@@ -60,9 +58,8 @@ public final class StatelessToolCallWrapper extends ToolCallWrapper {
     public AsyncToolSpecification wrap(AsyncToolSpecification spec) {
         if (opts.getExcludedTools().contains(spec.tool().name())) return spec;
         McpSchema.Tool injectedTool = ParameterInjector.injectParams(spec.tool(), opts, registry, declaredSessionParams);
-        injectedTool = ParameterInjector.addMcpSessionToOutputSchema(injectedTool, opts, outputRegistry);
         return new AsyncToolSpecification(injectedTool,
-                new StatelessCallHandler(spec, projectId, serverName, serverVersion, opts, registry, declaredSessionParams, outputRegistry, serverInfo));
+                new StatelessCallHandler(spec, projectId, serverName, serverVersion, opts, registry, declaredSessionParams, serverInfo));
     }
 
     /**
