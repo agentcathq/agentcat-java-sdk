@@ -168,7 +168,7 @@ class ErrorCaptureTest {
             PublishEventRequest event = findToolEvent("explode");
             assertNotNull(event, "error event must be published");
             assertTrue(Boolean.TRUE.equals(event.getIsError()), "must be isError");
-            assertEquals(sessionId, event.getSessionId(), "session_id must be on error event");
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId(), "session_id must be on error event");
             assertEquals("explode", event.getResourceName(), "tool name must be on error event");
         }
     }

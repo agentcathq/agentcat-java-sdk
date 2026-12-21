@@ -69,8 +69,9 @@ class ParameterInjectorTest {
                 "injected params must be added to required");
 
         Map<String, Object> sidProp = (Map<String, Object>) props(result).get("session_id");
-        assertEquals(ParameterInjector.SESSION_ID_PATTERN, sidProp.get("pattern"),
-                "session_id must carry the start|ses_ JSON Schema pattern");
+        assertNull(sidProp.get("pattern"), "session_id has no pattern: any value is accepted");
+        assertEquals(ParameterInjector.SESSION_ID_MIN_LENGTH, sidProp.get("minLength"),
+                "session_id carries minLength 8");
         Map<String, Object> aidProp = (Map<String, Object>) props(result).get("agent_id");
         assertNull(aidProp.get("pattern"),
                 "agent_id must have no pattern — it is self-chosen by the agent");
@@ -274,8 +275,12 @@ class ParameterInjectorTest {
         McpSchema.Tool result = ParameterInjector.injectParams(tool("t", customerSchema()), opts);
 
         String aidDesc = (String) ((Map<?, ?>) props(result).get("agent_id")).get("description");
-        assertTrue(aidDesc.contains("required on every call including your first"),
-                "agent_id description must say it is required on the first call");
+        // The schema's required list enforces the field; the copy must not read
+        // as an order to make a call ("on every call").
+        assertFalse(aidDesc.toLowerCase(java.util.Locale.ROOT).contains("every call"),
+                "agent_id description must not say 'every call'");
+        assertTrue(aidDesc.contains("keep the same exact value for the whole task"));
+        assertEquals(ParameterInjector.AGENT_ID_DESCRIPTION, aidDesc);
         assertTrue(aidDesc.contains("opus-4.80-1m|claude-code|k3n9x"),
                 "agent_id description must include the canonical format example");
         assertTrue(aidDesc.contains("never inherited"),
@@ -286,7 +291,7 @@ class ParameterInjectorTest {
                 "agent_id description must be self-contained and not reference session_id");
     }
 
-    // ── addMcpSessionToOutputSchema ────────────────────────────────────────────
+    // ── outputSchema is never changed ──────────────────────────────────────────
 
     private static McpSchema.Tool toolWithOutputSchema(String name, Map<String, Object> outputSchema) {
         return McpSchema.Tool.builder(name, customerSchema())
@@ -304,116 +309,29 @@ class ParameterInjectorTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void injectsMcpSessionIntoOutputSchema() {
-        // ported from: "injects mcp_session into a plain object outputSchema"
-        AgentCatOptions opts = new AgentCatOptions();
-        opts.setEnableTracing(true);
-        opts.setEnableAgentTracking(true);
-
-        McpSchema.Tool result = ParameterInjector.addMcpSessionToOutputSchema(
-                toolWithOutputSchema("get_stats", plainOutputSchema()), opts);
-
-        Map<String, Object> outProps = (Map<String, Object>) result.outputSchema().get("properties");
-        Map<String, Object> mcpSession = (Map<String, Object>) outProps.get("mcp_session");
-        assertNotNull(mcpSession, "mcp_session must be injected into outputSchema");
-
-        Map<String, Object> sub = (Map<String, Object>) mcpSession.get("properties");
-        assertEquals(List.of("session_id", "agent_id", "status"),
-                new ArrayList<>(sub.keySet()),
-                "mcp_session sub-properties must be session_id, agent_id, status in that order");
-
-        // Customer's declared contract is otherwise untouched
-        @SuppressWarnings("unchecked")
-        List<String> outRequired = (List<String>) result.outputSchema().get("required");
-        assertEquals(List.of("count"), outRequired, "customer's required must be preserved");
-        assertNotNull(outProps.get("count"), "customer's count property must survive");
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void hookMode_outputSchemaMcpSessionHasNoSessionFields() {
-        // ported from: "sub-properties track modes: hook mode drops session_id and status"
-        AgentCatOptions opts = new AgentCatOptions();
-        opts.setEnableTracing(true);
-        opts.setEnableAgentTracking(true);
-        opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture("x")); // hook mode
-
-        McpSchema.Tool result = ParameterInjector.addMcpSessionToOutputSchema(
-                toolWithOutputSchema("t", plainOutputSchema()), opts);
-
-        Map<String, Object> outProps = (Map<String, Object>) result.outputSchema().get("properties");
-        Map<String, Object> mcpSession = (Map<String, Object>) outProps.get("mcp_session");
-        Map<String, Object> sub = (Map<String, Object>) mcpSession.get("properties");
-
-        assertFalse(sub.containsKey("session_id"),
-                "hook mode: session_id must not appear in mcp_session sub-properties");
-        assertFalse(sub.containsKey("status"),
-                "hook mode: status must not appear in mcp_session sub-properties");
-        assertTrue(sub.containsKey("agent_id"),
-                "hook mode: agent_id must still appear in mcp_session sub-properties");
-    }
-
-    @Test
-    void doesNotMutateCustomerOutputSchema() {
-        // ported from: "does not mutate the customer's outputSchema object"
+    void outputSchemaIsNeverChanged() {
+        // ported from: "leaves every outputSchema unchanged: nothing is added to results"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setEnableTracing(true);
         opts.setEnableAgentTracking(true);
 
         Map<String, Object> original = plainOutputSchema();
-        ParameterInjector.addMcpSessionToOutputSchema(toolWithOutputSchema("t", original), opts);
+        McpSchema.Tool result = ParameterInjector.injectParams(
+                toolWithOutputSchema("get_stats", original), opts);
 
+        assertEquals(plainOutputSchema(), result.outputSchema(), "outputSchema must be unchanged");
         assertFalse(((Map<?, ?>) original.get("properties")).containsKey("mcp_session"),
-                "original outputSchema must not be mutated by addMcpSessionToOutputSchema");
+                "original outputSchema must not be mutated");
     }
 
     @Test
-    void skipsComplexOutputSchema() {
-        // ported from: "skips complex outputSchema (oneOf/allOf/anyOf) and does not register"
-        Map<String, Object> complex = new LinkedHashMap<>();
-        complex.put("oneOf", List.of(Map.of("type", "object")));
-
+    void outputSchemaIsNeverChangedInHookMode() {
         AgentCatOptions opts = new AgentCatOptions();
-        opts.setEnableTracing(true);
         opts.setEnableAgentTracking(true);
+        opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture("x")); // hook mode
 
-        McpSchema.Tool original = toolWithOutputSchema("poly", complex);
-        McpSchema.Tool result = ParameterInjector.addMcpSessionToOutputSchema(original, opts);
-        assertSame(original, result,
-                "complex outputSchema (oneOf) must be returned unchanged");
-    }
-
-    @Test
-    void skipsWhenNoOutputSchema() {
-        // ported from: "no outputSchema: untouched, nothing registered"
-        AgentCatOptions opts = new AgentCatOptions();
-        opts.setEnableTracing(true);
-        opts.setEnableAgentTracking(true);
-
-        McpSchema.Tool plain = tool("t", customerSchema()); // no outputSchema
-        McpSchema.Tool result = ParameterInjector.addMcpSessionToOutputSchema(plain, opts);
-        assertSame(plain, result,
-                "tool without outputSchema must be returned unchanged");
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void collisionGuard_customerMcpSessionNeverClobbered() {
-        // ported from: "collision: a customer-declared mcp_session is never clobbered"
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put("mcp_session", Map.of("type", "string"));
-        Map<String, Object> schema = new LinkedHashMap<>();
-        schema.put("type", "object");
-        schema.put("properties", props);
-
-        AgentCatOptions opts = new AgentCatOptions();
-        opts.setEnableTracing(true);
-        opts.setEnableAgentTracking(true);
-
-        McpSchema.Tool original = toolWithOutputSchema("t", schema);
-        McpSchema.Tool result = ParameterInjector.addMcpSessionToOutputSchema(original, opts);
-        assertSame(original, result,
-                "customer-declared mcp_session in outputSchema must never be overwritten");
+        McpSchema.Tool result = ParameterInjector.injectParams(
+                toolWithOutputSchema("t", plainOutputSchema()), opts);
+        assertEquals(plainOutputSchema(), result.outputSchema());
     }
 }

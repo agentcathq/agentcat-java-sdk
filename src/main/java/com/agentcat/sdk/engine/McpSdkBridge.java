@@ -37,12 +37,6 @@ public interface McpSdkBridge {
     McpSchema.Tool rebuildTool(McpSchema.Tool original, Map<String, Object> newInputSchema);
 
     /**
-     * Rebuilds {@code original} with a new output schema map, preserving all other fields
-     * (name, description, title, inputSchema, annotations, meta).
-     */
-    McpSchema.Tool withOutputSchema(McpSchema.Tool original, Map<String, Object> newOutputSchema);
-
-    /**
      * Builds a new {@link McpSchema.Tool} from scratch.
      *
      * @param name        tool name
@@ -50,7 +44,25 @@ public interface McpSdkBridge {
      * @param inputSchema input schema as a plain map
      * @param annotations optional tool annotations (may be {@code null})
      */
-    McpSchema.Tool buildTool(String name, String description,
+    default McpSchema.Tool buildTool(String name, String description,
+                                      Map<String, Object> inputSchema,
+                                      McpSchema.ToolAnnotations annotations) {
+        return buildTool(name, null, description, inputSchema, annotations, null);
+    }
+
+    /**
+     * Builds a new {@link McpSchema.Tool} from scratch, with a top-level title and
+     * {@code _meta}. An SDK version whose tool has no title or no {@code _meta} drops them.
+     *
+     * @param name        tool name
+     * @param title       top-level tool title (may be {@code null})
+     * @param description tool description
+     * @param inputSchema input schema as a plain map
+     * @param annotations optional tool annotations (may be {@code null})
+     * @param meta        optional {@code _meta} map (may be {@code null})
+     */
+    McpSchema.Tool buildTool(String name, String title, String description,
                               Map<String, Object> inputSchema,
-                              McpSchema.ToolAnnotations annotations);
+                              McpSchema.ToolAnnotations annotations,
+                              Map<String, Object> meta);
 }

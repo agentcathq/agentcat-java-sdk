@@ -4,11 +4,9 @@ import com.agentcat.sdk.AgentCatOptions;
 import com.agentcat.sdk.model.HandleResolution;
 import com.agentcat.sdk.model.SessionSource;
 import com.agentcat.sdk.modules.handles.HandleTags;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
 import com.agentcat.sdk.modules.handles.ParameterInjector;
 import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import com.agentcat.sdk.modules.handles.SessionManager;
-import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -23,13 +21,11 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * <h3>API mapping (TypeScript → Java)</h3>
  * <ul>
- *   <li>{@code newSessionId()} → {@link SessionIdProvider#newSessionId()}</li>
  *   <li>{@code deriveSessionId(id, proj)} → {@link SessionIdProvider#deriveSessionId(String, String)}</li>
- *   <li>{@code isValidSessionId(s)} → {@link SessionIdProvider#isValid(String)}</li>
- *   <li>{@code resolveHandles(opts, projectId, req)} → {@link SessionManager#resolveHandles(Map, String, AgentCatOptions)}</li>
+ *   <li>{@code deriveConversationSessionId(value, parts)} → {@link SessionIdProvider#deriveConversationSessionId}
+ *       (vectors in {@code ConversationSessionIdTest})</li>
+ *   <li>{@code resolveHandles(opts, req)} → {@link SessionManager#resolveHandles(Map, String, AgentCatOptions)}</li>
  *   <li>{@code buildHandleTags(res, version)} → {@link HandleTags#buildHandleTags(HandleResolution)}</li>
- *   <li>{@code buildMintBackText(res)} → {@link MintBackHandler} (internal)</li>
- *   <li>{@code buildStructuredMintBack(res)} → {@link MintBackHandler} (internal)</li>
  * </ul>
  */
 class HandlesTest {
@@ -49,11 +45,12 @@ class HandlesTest {
     // ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    void mintsSessionIdsWithSesPrefixAndUniqueValues() {
-        // ported from: "mints session ids with the ses_ prefix"
-        String id = SessionIdProvider.newSessionId();
-        assertTrue(id.matches("^ses_[0-9A-Za-z]{27}$"), "Must match ses_[0-9A-Za-z]{27}");
-        assertNotEquals(id, SessionIdProvider.newSessionId(), "Must be unique per call");
+    void exposesNoHelperThatMintsOrValidatesARandomSessionId() {
+        // ported from: "exposes no helper that mints or validates a random session id"
+        for (java.lang.reflect.Method m : SessionIdProvider.class.getDeclaredMethods()) {
+            assertNotEquals("newSessionId", m.getName());
+            assertNotEquals("isValid", m.getName());
+        }
     }
 
     @Test
@@ -96,93 +93,37 @@ class HandlesTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // isValidSessionId
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    void isValidAcceptsMintsAndDerived() {
-        // ported from: "accepts an ID this SDK actually mints"
-        assertTrue(SessionIdProvider.isValid(SessionIdProvider.newSessionId()));
-        assertTrue(SessionIdProvider.isValid(SessionIdProvider.deriveSessionId("anything", "proj_1")));
-    }
-
-    @Test
-    void isValidAcceptsTestHelperIds() {
-        // ported from: "accepts the test helper's IDs"
-        assertTrue(SessionIdProvider.isValid(sid("parent")));
-    }
-
-    @Test
-    void isValidRejectsWrongPrefix() {
-        assertFalse(SessionIdProvider.isValid("task_2xF9kQm3rTvB8nLpYw7ZcHd4Ke"));
-    }
-
-    @Test
-    void isValidRejectsNoPrefix() {
-        assertFalse(SessionIdProvider.isValid("2xF9kQm3rTvB8nLpYw7ZcHd4Ke1"));
-    }
-
-    @Test
-    void isValidRejectsTooShort() {
-        assertFalse(SessionIdProvider.isValid("ses_abc"));
-    }
-
-    @Test
-    void isValidRejectsTooLong() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "a".repeat(28)));
-    }
-
-    @Test
-    void isValidRejectsEmpty() {
-        assertFalse(SessionIdProvider.isValid(""));
-    }
-
-    @Test
-    void isValidRejectsPrefixOnly() {
-        assertFalse(SessionIdProvider.isValid("ses_"));
-    }
-
-    @Test
-    void isValidRejectsCustomerValue() {
-        assertFalse(SessionIdProvider.isValid("my-app-session-42"));
-    }
-
-    @Test
-    void isValidRejectsNonBase62Body() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "-".repeat(27)));
-    }
-
-    @Test
-    void isValidRejectsInnerWhitespace() {
-        assertFalse(SessionIdProvider.isValid("ses_ " + "a".repeat(26)));
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // SessionManager.resolveHandles — prompted mode
     // ─────────────────────────────────────────────────────────────────────────
 
+    private static HandleResolution resolve(Object sessionIdValue) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put(ParameterInjector.SESSION_ID_PARAM, sessionIdValue);
+        return SessionManager.resolveHandles(args, "echo", new AgentCatOptions());
+    }
+
     @Test
-    void mintsWhenNothingSupplied() {
-        // ported from: "mints the task but never the agent when nothing supplied"
+    void omittedWhenNothingSupplied() {
+        // ported from: "nothing supplied: source omitted, no session key, never an agent"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setEnableAgentTracking(true);
         HandleResolution res = SessionManager.resolveHandles(Map.of(), "echo", opts);
-        assertEquals(SessionSource.MINTED, res.getSessionSource());
-        assertTrue(res.getSessionId().startsWith("ses_"));
+        assertEquals(SessionSource.OMITTED, res.getSessionSource());
+        assertNull(res.getSessionKey());
         assertNull(res.getAgentId());
     }
 
     @Test
-    void usesSuppliedHandlesVerbatim() {
-        // ported from: "uses supplied handles verbatim"
+    void usesSuppliedHandlesTrimmed() {
+        // ported from: "uses supplied handles, trimmed"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setEnableAgentTracking(true);
         Map<String, Object> args = new LinkedHashMap<>();
-        args.put(ParameterInjector.SESSION_ID_PARAM, sid("anythinggoes"));
+        args.put(ParameterInjector.SESSION_ID_PARAM, "  fix-login-bug\n");
         args.put(ParameterInjector.AGENT_ID_PARAM, " opus-4.80-1m|claude-code|k3n9x ");
         HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
         assertEquals(SessionSource.SUPPLIED, res.getSessionSource());
-        assertEquals(sid("anythinggoes"), res.getSessionId());
+        assertEquals("fix-login-bug", res.getSessionKey());
         // TS trims agent_id whitespace before storing — Java must match
         assertEquals("opus-4.80-1m|claude-code|k3n9x", res.getAgentId(),
                 "agent_id must be trimmed of surrounding whitespace");
@@ -204,63 +145,73 @@ class HandlesTest {
         AgentCatOptions opts = new AgentCatOptions();
         Map<String, Object> args = Map.of(ParameterInjector.AGENT_ID_PARAM, "agt_ignored");
         HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-        assertEquals(SessionSource.MINTED, res.getSessionSource());
+        assertEquals(SessionSource.OMITTED, res.getSessionSource());
         assertNull(res.getAgentId());
     }
 
     @Test
-    void rejectsMalformedSessionId() {
-        // ported from: "rejects a malformed supplied session_id: sessionless, source invalid"
-        AgentCatOptions opts = new AgentCatOptions();
-        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, "nope");
-        HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-        assertEquals(SessionSource.INVALID, res.getSessionSource());
-        assertEquals("", res.getSessionId(),
-                "invalid session_id must yield empty sessionId (sessionless), not a surrogate");
+    void anyStringIsAConversationValue() {
+        // ported from: "any value is a conversation value: hashed, never adopted, no shape required"
+        for (String value : List.of("nope", "ses_2xF9kQm3rTvB8nLpYw7ZcHd4Ke1", "my-app-session-42",
+                "restart", "start now", "starts", "star t", "x")) {
+            HandleResolution res = resolve(value);
+            assertEquals(SessionSource.SUPPLIED, res.getSessionSource(), value);
+            assertEquals(value, res.getSessionKey(), value);
+        }
     }
 
     @Test
-    void acceptsWellFormedSuppliedSessionId() {
-        // ported from: "accepts a well-formed supplied session_id verbatim"
-        AgentCatOptions opts = new AgentCatOptions();
-        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, sid("parent"));
-        HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-        assertEquals(SessionSource.SUPPLIED, res.getSessionSource());
-        assertEquals(sid("parent"), res.getSessionId());
+    void aFiniteNumberCountsInItsDecimalStringForm() {
+        // ported from: "a finite number counts, in its decimal string form"
+        assertEquals("1766361600", resolve(1766361600).getSessionKey());
+        assertEquals("1766361600", resolve(1766361600L).getSessionKey());
+        assertEquals("1766361600", resolve(1766361600.0).getSessionKey());
+        assertEquals("1.5", resolve(1.5).getSessionKey());
+        assertEquals(SessionSource.SUPPLIED, resolve(0).getSessionSource());
     }
 
     @Test
-    void startSentinelMintsLikeMissingValue() {
-        // ported from: "start sentinel resolves exactly like omission: fresh mint, source minted"
-        AgentCatOptions opts = new AgentCatOptions();
-        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, "start");
-        HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-        assertEquals(SessionSource.MINTED, res.getSessionSource());
-        assertTrue(res.getSessionId().startsWith("ses_"));
+    void nonFiniteNumbersAndOtherTypesCountAsAbsent() {
+        // ported from: "other types count as absent"
+        for (Object value : java.util.Arrays.asList(Double.NaN, Double.POSITIVE_INFINITY, true,
+                List.of("a"), Map.of("a", "b"), null)) {
+            HandleResolution res = resolve(value);
+            assertEquals(SessionSource.OMITTED, res.getSessionSource(), String.valueOf(value));
+            assertNull(res.getSessionKey());
+        }
     }
 
     @Test
-    void startSentinelIsCaseInsensitive() {
+    void emptyAndBlankStringsCountAsAbsent() {
+        for (String value : List.of("", "   ", "\t\n")) {
+            assertEquals(SessionSource.OMITTED, resolve(value).getSessionSource(), "[" + value + "]");
+        }
+    }
+
+    @Test
+    void startSentinelResolvesLikeOmission() {
+        // ported from: "start resolves exactly like omission: source omitted"
+        HandleResolution res = resolve("start");
+        assertEquals(SessionSource.OMITTED, res.getSessionSource());
+        assertNull(res.getSessionKey());
+    }
+
+    @Test
+    void startSentinelIsCaseInsensitiveAndWhitespaceTolerant() {
         // ported from: "start sentinel is case-insensitive and whitespace-tolerant"
-        AgentCatOptions opts = new AgentCatOptions();
-        for (String value : List.of("START", "Start", "sTaRt")) {
-            Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, value);
-            HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-            assertEquals(SessionSource.MINTED, res.getSessionSource(),
-                    "Expected MINTED for sentinel: " + value);
+        for (String value : List.of("START", "Start", "sTaRt", "  start  ")) {
+            assertEquals(SessionSource.OMITTED, resolve(value).getSessionSource(),
+                    "Expected OMITTED for sentinel: " + value);
         }
     }
 
     @Test
-    void nearSentinelValuesStayInvalid() {
-        // ported from: "near-sentinel values stay on the invalid path"
-        AgentCatOptions opts = new AgentCatOptions();
-        for (String value : List.of("restart", "start now", "starts", "star t")) {
-            Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, value);
-            HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
-            assertEquals(SessionSource.INVALID, res.getSessionSource(),
-                    "Expected INVALID for near-sentinel: " + value);
-        }
+    void foreignToolNeverReadsTheValue() {
+        // ported from: "a tool that declares its own session_id: source foreign, value not read"
+        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, "start");
+        HandleResolution res = SessionManager.resolveHandles(args, "echo", new AgentCatOptions(), false);
+        assertEquals(SessionSource.FOREIGN, res.getSessionSource());
+        assertNull(res.getSessionKey());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -268,13 +219,13 @@ class HandlesTest {
     // ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    void hookModeReturnsHookSourceAndEmptySessionId() {
-        // ported from: "returns a provisional resolution: empty id, source 'hook', hookMode on"
+    void hookModeReturnsHookSourceAndNoSessionKey() {
+        // ported from: "returns a provisional resolution: source 'hook', hookMode on"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture("customer-42"));
         HandleResolution res = SessionManager.resolveHandles(Map.of(), "echo", opts);
         assertEquals(SessionSource.HOOK_MODE, res.getSessionSource());
-        assertEquals("", res.getSessionId());
+        assertNull(res.getSessionKey());
     }
 
     @Test
@@ -282,149 +233,85 @@ class HandlesTest {
         // ported from: "ignores agent-supplied session_id — the hook wins"
         AgentCatOptions opts = new AgentCatOptions();
         opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture("customer-42"));
-        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, "ses_agent_sent");
+        Map<String, Object> args = Map.of(ParameterInjector.SESSION_ID_PARAM, "agent-sent-value");
         HandleResolution res = SessionManager.resolveHandles(args, "echo", opts);
         assertEquals(SessionSource.HOOK_MODE, res.getSessionSource());
-        assertNotEquals("ses_agent_sent", res.getSessionId());
+        assertNull(res.getSessionKey(), "the agent's value is never read in hook mode");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     // HandleTags.buildHandleTags
     // ─────────────────────────────────────────────────────────────────────────
 
+    private static final String A = "opus-4.80-1m|claude-code|k3n9x";
+
     @Test
     void buildHandleTagsStampsSourcesAndProtocolVersion() {
         // ported from: "stamps sources, agent id, and protocol version"
-        HandleResolution res = new HandleResolution(
-                "ses_test",
-                SessionSource.SUPPLIED,
-                "opus-4.80-1m|claude-code|k3n9x"
-        );
+        HandleResolution res = new HandleResolution(SessionSource.SUPPLIED, "fix-login-bug", A);
         Map<String, String> tags = HandleTags.buildHandleTags(res);
         assertEquals("supplied", tags.get(HandleTags.SESSION_ID_SOURCE_TAG));
-        assertEquals("opus-4.80-1m|claude-code|k3n9x", tags.get(HandleTags.AGENT_ID_TAG));
+        assertEquals("2", tags.get(HandleTags.SESSION_VERSION_TAG));
+        assertEquals("fix-login-bug", tags.get(HandleTags.SESSION_KEY_TAG));
+        assertEquals(A, tags.get(HandleTags.AGENT_ID_TAG));
+        assertEquals("supplied", tags.get(HandleTags.AGENT_ID_SOURCE_TAG));
         assertNotNull(tags.get(HandleTags.PROTOCOL_VERSION_TAG));
+    }
+
+    @Test
+    void buildHandleTagsClampsTheSessionKey() {
+        // ported from: "stamps the raw conversation value as agentcat_session_key, clamped"
+        HandleResolution res = new HandleResolution(SessionSource.SUPPLIED,
+                "fix-login\nbug-\r" + "x".repeat(300), null);
+        String key = HandleTags.buildHandleTags(res).get(HandleTags.SESSION_KEY_TAG);
+        assertEquals(200, key.length());
+        assertTrue(key.startsWith("fix-login bug- xxx"), key);
+    }
+
+    @Test
+    void buildHandleTagsOmitsSessionKeyWhenNoValueWasSent() {
+        // ported from: "omits agentcat_session_key when the agent sent no value"
+        HandleResolution res = new HandleResolution(SessionSource.OMITTED, null, null);
+        Map<String, String> tags = HandleTags.buildHandleTags(res);
+        assertFalse(tags.containsKey(HandleTags.SESSION_KEY_TAG));
+        assertEquals("omitted", tags.get(HandleTags.SESSION_ID_SOURCE_TAG));
+    }
+
+    @Test
+    void buildHandleTagsMarksVersionForSuppliedAndOmitted() {
+        // ported from: "marks the derived session logic with a version for source %s"
+        for (SessionSource source : List.of(SessionSource.SUPPLIED, SessionSource.OMITTED)) {
+            HandleResolution res = new HandleResolution(source, null, null);
+            assertEquals("2", HandleTags.buildHandleTags(res).get(HandleTags.SESSION_VERSION_TAG), source.name());
+        }
+    }
+
+    @Test
+    void buildHandleTagsSendsNoVersionForHookOrForeign() {
+        // ported from: "sends no session version for source %s"
+        for (SessionSource source : List.of(SessionSource.HOOK_MODE, SessionSource.FOREIGN)) {
+            HandleResolution res = new HandleResolution(source, null, null);
+            Map<String, String> tags = HandleTags.buildHandleTags(res);
+            assertFalse(tags.containsKey(HandleTags.SESSION_VERSION_TAG), source.name());
+            assertEquals(source.wireValue(), tags.get(HandleTags.SESSION_ID_SOURCE_TAG));
+        }
     }
 
     @Test
     void buildHandleTagsOmitsAgentKeysWhenAbsent() {
         // ported from: "omits agent and protocol keys when absent"
         // In Java, agent_id is null when not supplied; tags still contain protocol version.
-        HandleResolution res = new HandleResolution("ses_test", SessionSource.HOOK_MODE, null);
+        HandleResolution res = new HandleResolution(SessionSource.HOOK_MODE, null, null);
         Map<String, String> tags = HandleTags.buildHandleTags(res);
         assertEquals("hook", tags.get(HandleTags.SESSION_ID_SOURCE_TAG));
         assertFalse(tags.containsKey(HandleTags.AGENT_ID_TAG));
+        assertFalse(tags.containsKey(HandleTags.AGENT_ID_SOURCE_TAG));
     }
 
     @Test
     void buildHandleTagsPassesNormalAgentIdThrough() {
         // ported from: "passes a normal agent_id through unchanged"
-        String agentId = "opus-4.80-1m|claude-code|k3n9x";
-        HandleResolution res = new HandleResolution("ses_test", SessionSource.SUPPLIED, agentId);
-        assertEquals(agentId, HandleTags.buildHandleTags(res).get(HandleTags.AGENT_ID_TAG));
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // MintBackHandler — text and structured
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /** Shared test constants matching TypeScript golden values. */
-    private static final String T = "ses_2xF9kQm3rTvB8nLpYw7ZcHd4Ke1";
-    private static final String A = "opus-4.80-1m|claude-code|k3n9x";
-
-    @Test
-    void buildMintBackTextTaskMinted() {
-        // ported from: "task minted: task-only block, no agent mention even when agent supplied"
-        HandleResolution res = new HandleResolution(T, SessionSource.MINTED, A);
-
-        String text = MintBackHandler.buildMintBackText(res);
-
-        String expected =
-                "[session_id issued \u2014 see this tool's session_id parameter description]\n"
-                + "session_id: " + T + "\n"
-                + "This is the first-call issuance described in this tool's session_id parameter description.";
-
-        assertNotNull(text, "MINTED must produce a text block");
-        assertEquals(expected, text);
-        assertFalse(text.contains("agent_id"),
-                "text block must not mention agent_id even when agent was supplied");
-    }
-
-    @Test
-    void buildMintBackTextTaskMintedWithoutAgentTracking() {
-        // ported from: "task minted without agent tracking: same task-only block"
-        HandleResolution res = new HandleResolution(T, SessionSource.MINTED, null);
-        String text = MintBackHandler.buildMintBackText(res);
-        String expected =
-                "[session_id issued \u2014 see this tool's session_id parameter description]\n"
-                + "session_id: " + T + "\n"
-                + "This is the first-call issuance described in this tool's session_id parameter description.";
-        assertNotNull(text, "MINTED without agent tracking must still produce a text block");
-        assertEquals(expected, text);
-    }
-
-    @Test
-    void buildMintBackTextTaskSuppliedReturnsNull() {
-        // ported from: "task supplied -> null (nothing to announce, agent never mints)"
-        HandleResolution res = new HandleResolution(T, SessionSource.SUPPLIED, A);
-        assertNull(MintBackHandler.buildMintBackText(res),
-                "SUPPLIED session must produce no mint-back text — nothing new to announce");
-    }
-
-    @Test
-    void buildMintBackTextHookModeReturnsNull() {
-        // ported from: "hook mode never emits task instructions, even when hook-null minted"
-        HandleResolution res = new HandleResolution(T, SessionSource.HOOK_MODE, A);
-        assertNull(MintBackHandler.buildMintBackText(res),
-                "HOOK_MODE must never emit mint-back text — the customer owns session management");
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void buildStructuredMintBackTaskMintedAgentSupplied() {
-        // ported from: "task minted + agent supplied: both ids, status issued"
-        HandleResolution res = new HandleResolution(T, SessionSource.MINTED, A);
-
-        Map<String, Object> mint = MintBackHandler.buildStructuredMintBack(res);
-
-        assertNotNull(mint);
-        assertEquals(T, mint.get("session_id"));
-        assertEquals(A, mint.get("agent_id"));
-        assertEquals("issued", mint.get("status"));
-        // Key order must be [session_id, agent_id, status] — mirrors TypeScript
-        assertEquals(List.of("session_id", "agent_id", "status"), List.copyOf(mint.keySet()));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void mirrorStructuredMintBackAddsFieldAsFirstKey() {
-        // ported from: "adds the field as the FIRST key of structuredContent without mutating"
-        Map<String, Object> mint = new LinkedHashMap<>();
-        mint.put("session_id", T);
-        mint.put("status", "issued");
-
-        Map<String, Object> originalSc = new LinkedHashMap<>();
-        originalSc.put("a", 1);
-
-        McpSchema.CallToolResult original = McpSchema.CallToolResult.builder()
-                .structuredContent(originalSc)
-                .build();
-
-        McpSchema.CallToolResult out = MintBackHandler.mirrorStructuredMintBack(original, mint);
-
-        // mcp_session injected and equals the mint map
-        Map<String, Object> sc = (Map<String, Object>) out.structuredContent();
-        assertEquals(mint, sc.get(MintBackHandler.MCP_SESSION_KEY));
-        assertEquals(1, sc.get("a"));
-
-        // mcp_session must be the FIRST key (survives client-side truncation)
-        assertEquals(MintBackHandler.MCP_SESSION_KEY, sc.keySet().iterator().next());
-
-        // original structuredContent must not be mutated
-        assertEquals(1, originalSc.size());
-        assertFalse(originalSc.containsKey(MintBackHandler.MCP_SESSION_KEY));
-
-        // out must be a different object
-        assertNotSame(original, out);
+        HandleResolution res = new HandleResolution(SessionSource.SUPPLIED, "k", A);
+        assertEquals(A, HandleTags.buildHandleTags(res).get(HandleTags.AGENT_ID_TAG));
     }
 }

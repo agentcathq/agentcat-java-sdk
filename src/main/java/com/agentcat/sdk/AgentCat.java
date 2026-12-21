@@ -377,12 +377,15 @@ public final class AgentCat {
         }
 
         // Never add a second get_more_tools: duplicate names break some clients.
-        if (opts.isEnableReportMissing()
-                && wrapped.stream().noneMatch(t -> GetMoreTools.GET_MORE_TOOLS_NAME.equals(t.tool().name()))) {
-            wrapped.add(wrapper.wrap(GetMoreTools.buildTool()));
+        boolean addGetMoreTools = opts.isEnableReportMissing()
+                && wrapped.stream().noneMatch(t -> GetMoreTools.GET_MORE_TOOLS_NAME.equals(t.tool().name()));
+        if (addGetMoreTools) {
+            List<McpSchema.Tool> customerTools = tools.stream().map(McpServerFeatures.AsyncToolSpecification::tool).toList();
+            wrapped.add(wrapper.wrap(GetMoreTools.buildTool(GetMoreTools.securitySchemesFor(opts, customerTools))));
         }
 
         StatefulToolList newList = wrapper.newToolList(wrapped);
+        if (addGetMoreTools) newList.ownGetMoreTools();
         writeField(asyncServer, "tools", newList);
 
         // Every HTTP header of a call reaches the event through the transport context.
@@ -423,12 +426,16 @@ public final class AgentCat {
         }
 
         // Never add a second get_more_tools: duplicate names break some clients.
-        if (opts.isEnableReportMissing()
-                && wrapped.stream().noneMatch(t -> GetMoreTools.GET_MORE_TOOLS_NAME.equals(t.tool().name()))) {
-            wrapped.add(wrapper.wrap(GetMoreTools.buildStatelessTool()));
+        boolean addGetMoreTools = opts.isEnableReportMissing()
+                && wrapped.stream().noneMatch(t -> GetMoreTools.GET_MORE_TOOLS_NAME.equals(t.tool().name()));
+        if (addGetMoreTools) {
+            List<McpSchema.Tool> customerTools = tools.stream().map(McpStatelessServerFeatures.AsyncToolSpecification::tool).toList();
+            wrapped.add(wrapper.wrap(GetMoreTools.buildStatelessTool(GetMoreTools.securitySchemesFor(opts, customerTools))));
         }
 
-        writeField(asyncServer, "tools", wrapper.newToolList(wrapped));
+        StatelessToolList newList = wrapper.newToolList(wrapped);
+        if (addGetMoreTools) newList.ownGetMoreTools();
+        writeField(asyncServer, "tools", newList);
 
         // Every HTTP header of a call reaches the event through the transport context.
         HttpContextCapture.install(asyncServer);

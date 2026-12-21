@@ -65,33 +65,10 @@ final class McpSdkBridgeV1 implements McpSdkBridge {
     }
 
     @Override
-    public McpSchema.Tool withOutputSchema(McpSchema.Tool original, Map<String, Object> newOutputSchema) {
-        try {
-            Object jsonSchema = mapToJsonSchema(getInputSchema(original));
-            Object builder = invokeStatic(McpSchema.Tool.class, "builder");
-
-            builder = invoke(builder, "name",         String.class,  original.name());
-            builder = invoke(builder, "description",  String.class,  original.description());
-            builder = invoke(builder, "inputSchema",  jsonSchemaClass(), jsonSchema);
-            builder = invoke(builder, "outputSchema", Map.class, newOutputSchema);
-
-            if (original.title() != null)
-                builder = invoke(builder, "title", String.class, original.title());
-            if (original.annotations() != null)
-                builder = invoke(builder, "annotations", McpSchema.ToolAnnotations.class, original.annotations());
-            if (original.meta() != null)
-                builder = invoke(builder, "meta", Map.class, original.meta());
-
-            return (McpSchema.Tool) builder.getClass().getMethod("build").invoke(builder);
-        } catch (Throwable e) {
-            return original;
-        }
-    }
-
-    @Override
-    public McpSchema.Tool buildTool(String name, String description,
+    public McpSchema.Tool buildTool(String name, String title, String description,
                                      Map<String, Object> inputSchema,
-                                     McpSchema.ToolAnnotations annotations) {
+                                     McpSchema.ToolAnnotations annotations,
+                                     Map<String, Object> meta) {
         try {
             Object jsonSchema = mapToJsonSchema(inputSchema);
             Object builder = invokeStatic(McpSchema.Tool.class, "builder");
@@ -102,6 +79,11 @@ final class McpSdkBridgeV1 implements McpSdkBridge {
 
             if (annotations != null)
                 builder = invoke(builder, "annotations", McpSchema.ToolAnnotations.class, annotations);
+            // Older SDKs (0.18.x) may lack a title or _meta on Tool: drop what they cannot hold.
+            if (title != null)
+                builder = invokeIfPresent(builder, "title", String.class, title);
+            if (meta != null)
+                builder = invokeIfPresent(builder, "meta", Map.class, meta);
 
             return (McpSchema.Tool) builder.getClass().getMethod("build").invoke(builder);
         } catch (Throwable e) {
@@ -172,6 +154,16 @@ final class McpSdkBridgeV1 implements McpSdkBridge {
     private static Object invoke(Object target, String methodName,
                                   Class<?> paramType, Object arg) throws Exception {
         return target.getClass().getMethod(methodName, paramType).invoke(target, arg);
+    }
+
+    /** Like {@link #invoke}, but returns {@code target} unchanged when the method does not exist. */
+    private static Object invokeIfPresent(Object target, String methodName,
+                                          Class<?> paramType, Object arg) throws Exception {
+        try {
+            return invoke(target, methodName, paramType, arg);
+        } catch (NoSuchMethodException e) {
+            return target;
+        }
     }
 
     /** Reads a record component by name via its accessor method. */

@@ -1,5 +1,6 @@
 package com.agentcat.sdk.ported;
 
+import com.agentcat.sdk.tools.GetMoreTools;
 import com.agentcat.api.model.PublishEventRequest;
 import com.agentcat.sdk.AgentCat;
 import com.agentcat.sdk.AgentCatOptions;
@@ -176,7 +177,7 @@ class OptionsTest {
 
             assertNotNull(result);
             List<String> text = TestUtils.textContents(result);
-            assertTrue(text.stream().anyMatch(t -> t.contains("we have shown you the full tool list")),
+            assertTrue(text.stream().anyMatch(t -> t.equals(GetMoreTools.ANSWER)),
                     "get_more_tools must return the canned response");
             assertNull(TestUtils.mintBackOf(result), "no mint-back when tracing is off");
 
@@ -259,7 +260,7 @@ class OptionsTest {
             assertFalse(events.isEmpty());
 
             PublishEventRequest event = events.get(0);
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             assertNull(event.getUserIntent(),
                     "userIntent must be null when enableToolCallContext is false");
         }

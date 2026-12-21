@@ -151,13 +151,13 @@ class SessionModesTest {
     }
 
     /**
-     * "derives a new session_id each call when hook returns null"
-     * (TS: "mints silently on hook null: fresh ses_ per call, minted source, no mint-back")
+     * "hook null: no session ID, source omitted, nothing added to the result"
+     * (TS: "hook null publishes without a session ID: source omitted, no version tag")
      *
      * <p>Ported from: src/tests/v2/session-modes.test.ts
      */
     @Test
-    void derivesNewSessionIdEachCallWhenHookReturnsNull() throws Exception {
+    void hookNullPublishesWithoutSessionIdAndSourceOmitted() throws Exception {
         AgentCatOptions opts = new AgentCatOptions();
         opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture(null));
 
@@ -171,7 +171,7 @@ class SessionModesTest {
                     new McpSchema.CallToolRequest("echo",
                             Map.of("msg", "two", "context", "hook null")));
 
-            // No mint-back in hook mode — the agent can never learn a silently minted id
+            // Nothing is ever added to the result
             assertNull(findMintBack(first), "no mint-back must appear in hook mode");
             assertNull(findMintBack(second), "no mint-back must appear in hook mode");
 
@@ -180,26 +180,25 @@ class SessionModesTest {
             assertEquals(2, events.size());
 
             for (PublishEventRequest event : events) {
-                assertTrue(event.getSessionId() != null && event.getSessionId().startsWith("ses_"),
-                        "each event must have a minted ses_ id, got: " + event.getSessionId());
-                assertEquals("minted", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE),
-                        "session source must be 'minted' for null-returning hook");
+                assertTrue(event.getSessionId() == null || event.getSessionId().isEmpty(),
+                        "no session ID: the backend assigns the session, got: " + event.getSessionId());
+                assertEquals("omitted", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE),
+                        "session source must be 'omitted' for null-returning hook");
+                // TS reference: the version tag is computed from the provisional 'hook' source.
+                assertFalse(event.getTags().containsKey("agentcat_session_version"));
+                assertFalse(event.getTags().containsKey("agentcat_session_key"));
             }
-
-            // One single-event task per null return — never a shared session
-            assertNotEquals(events.get(0).getSessionId(), events.get(1).getSessionId(),
-                    "null hook must produce a fresh session per call, never a shared session");
         }
     }
 
     /**
-     * "throwing hook falls back to a minted session_id"
+     * "throwing hook falls back to no session ID, source omitted"
      *
      * <p>When the resolveSessionId hook fails (future rejects), the SDK must not
-     * crash the tool call. An event is still published with a minted session ID.
+     * crash the tool call. An event is still published, without a session ID.
      */
     @Test
-    void throwingHookFallsBackToMintedSessionId() throws Exception {
+    void throwingHookFallsBackToOmitted() throws Exception {
         AgentCatOptions opts = new AgentCatOptions();
         opts.setResolveSessionId((req, extra) ->
                 CompletableFuture.failedFuture(new RuntimeException("hook failure")));
@@ -218,9 +217,9 @@ class SessionModesTest {
             assertFalse(events.isEmpty(), "an event must be published even when hook throws");
 
             PublishEventRequest event = events.get(0);
-            assertNotNull(event.getSessionId(), "session ID must be populated even on hook failure");
-            assertTrue(event.getSessionId().startsWith("ses_"),
-                    "fallback session must be a valid ses_ id, got: " + event.getSessionId());
+            assertTrue(event.getSessionId() == null || event.getSessionId().isEmpty(),
+                    "no session ID on hook failure, got: " + event.getSessionId());
+            assertEquals("omitted", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE));
         }
     }
 
@@ -250,8 +249,9 @@ class SessionModesTest {
 
             PublishEventRequest event = events.get(0);
             assertNotNull(event.getSessionId());
-            assertTrue(event.getSessionId().startsWith("ses_"),
-                    "hook-derived session must be a ses_ id");
+            assertEquals(com.agentcat.sdk.modules.handles.SessionIdProvider.deriveSessionId(
+                            "customer-correlation-7", event.getProjectId()), event.getSessionId(),
+                    "hook-derived session must be the deriveSessionId hash");
             assertEquals("hook", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE),
                     "hook mode must produce 'hook' session source tag");
         }

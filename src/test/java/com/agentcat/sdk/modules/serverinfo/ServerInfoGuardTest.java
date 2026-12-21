@@ -122,7 +122,7 @@ class ServerInfoGuardTest extends HeartbeatTestSupport {
             for (int i = 0; i < 3; i++) {
                 ServerInfoHeartbeat.resetForTesting(clock::get);
                 assertTrue(normal(ctx.client().callTool(new McpSchema.CallToolRequest("alpha",
-                        Map.of("q", "x", "session_id", "start", "context", "Checking the heartbeat.")))));
+                        Map.of("q", "x", "session_id", "conv-heartbeat", "context", "Checking the heartbeat.")))));
                 ServerInfoHeartbeat.resetForTesting(clock::get);
                 assertEquals(4, ctx.client().listTools().tools().size());
             }

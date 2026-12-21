@@ -43,6 +43,8 @@ class HooksTest {
 
     private static final Set<String> SDK_TAG_KEYS = Set.of(
             AGENTCAT_TAG_SESSION_SOURCE,
+            HandleTags.SESSION_KEY_TAG,
+            HandleTags.SESSION_VERSION_TAG,
             AGENTCAT_TAG_AGENT_ID,
             AGENTCAT_TAG_AGENT_SOURCE,
             AGENTCAT_TAG_PROTOCOL_VERSION
@@ -424,7 +426,7 @@ class HooksTest {
 
             assertEquals(Map.of("env", "test", "trace_id", "abc-123"),
                     customerTags(event.getTags()));
-            assertEquals("minted", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE));
+            assertEquals("omitted", event.getTags().get(AGENTCAT_TAG_SESSION_SOURCE));
             assertEquals("supplied", event.getTags().get(AGENTCAT_TAG_AGENT_SOURCE));
             assertEquals("opus-4.80-1m|claude-code|k3n9x",
                     event.getTags().get(AGENTCAT_TAG_AGENT_ID));

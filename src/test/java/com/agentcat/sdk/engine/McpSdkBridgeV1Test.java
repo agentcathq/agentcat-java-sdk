@@ -142,46 +142,6 @@ class McpSdkBridgeV1Test {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // withOutputSchema()
-    // ══════════════════════════════════════════════════════════════════════════
-
-    @Test
-    void withOutputSchemaDoesNotThrow() {
-        assertDoesNotThrow(() ->
-                bridge().withOutputSchema(simpleTool("out"), Map.of("type", "object")));
-    }
-
-    @Test
-    void withOutputSchemaReturnsNonNull() {
-        assertNotNull(bridge().withOutputSchema(simpleTool("t"), Map.of()));
-    }
-
-    @Test
-    void withOutputSchemaPreservesToolName() {
-        McpSchema.Tool original = simpleTool("named_tool");
-        McpSchema.Tool result   = bridge().withOutputSchema(original, Map.of("type", "object"));
-        assertEquals("named_tool", result.name());
-    }
-
-    @Test
-    void withOutputSchemaPreservesDescription() {
-        McpSchema.Tool original = McpSchema.Tool.builder("t", Map.of())
-                .description("output desc").build();
-        assertEquals("output desc",
-                bridge().withOutputSchema(original, Map.of()).description());
-    }
-
-    @Test
-    void withOutputSchemaSetsOutputSchemaOnResult() {
-        McpSchema.Tool original = simpleTool("io_tool");
-        McpSchema.Tool result   = bridge().withOutputSchema(original,
-                Map.of("type", "object",
-                       "properties", Map.of("result", Map.of("type", "string"))));
-        assertNotNull(result.outputSchema(),
-                "withOutputSchema must set the outputSchema field on the returned tool");
-    }
-
-    // ══════════════════════════════════════════════════════════════════════════
     // buildTool()
     // ══════════════════════════════════════════════════════════════════════════
 
@@ -255,7 +215,6 @@ class McpSdkBridgeV1Test {
         // Each method must complete without throwing on any supported SDK version
         assertDoesNotThrow(() -> b.getInputSchema(tool),     "getInputSchema");
         assertDoesNotThrow(() -> b.rebuildTool(tool, Map.of()), "rebuildTool");
-        assertDoesNotThrow(() -> b.withOutputSchema(tool, Map.of("type", "object")), "withOutputSchema");
         // buildTool either succeeds or throws RuntimeException (but not Error or other Throwable)
         try {
             b.buildTool("fc_tool", "d", Map.of(), null);
@@ -272,14 +231,6 @@ class McpSdkBridgeV1Test {
         McpSchema.Tool original = simpleTool("non_null_test");
         McpSchema.Tool result = b.rebuildTool(original, Map.of("type", "object"));
         assertNotNull(result, "rebuildTool must never return null");
-    }
-
-    @Test
-    void withOutputSchemaReturnValueIsAlwaysNonNull() {
-        McpSdkBridgeV1 b = bridge();
-        McpSchema.Tool original = simpleTool("non_null_out");
-        McpSchema.Tool result = b.withOutputSchema(original, Map.of("type", "object"));
-        assertNotNull(result, "withOutputSchema must never return null");
     }
 
     @Test

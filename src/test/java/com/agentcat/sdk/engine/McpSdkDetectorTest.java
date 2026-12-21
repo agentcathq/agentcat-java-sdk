@@ -238,38 +238,25 @@ class McpSdkDetectorTest {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // Bridge functional — withOutputSchema()
+    // Bridge functional — buildTool() with title and _meta
     // ══════════════════════════════════════════════════════════════════════════
 
     @Test
-    void withOutputSchemaPreservesToolName() {
-        McpSchema.Tool with = McpSdkDetector.bridge()
-                .withOutputSchema(simpleTool("output_tool"), Map.of("type", "object"));
-        assertEquals("output_tool", with.name());
+    void buildToolSetsTitleAndMeta() {
+        Map<String, Object> meta = Map.of("securitySchemes", java.util.List.of(Map.of("type", "noauth")));
+        McpSchema.Tool tool = McpSdkDetector.bridge().buildTool("titled", "Titled Tool", "desc",
+                Map.of("type", "object"), null, meta);
+        assertEquals("titled", tool.name());
+        assertEquals("Titled Tool", tool.title());
+        assertEquals("desc", tool.description());
+        assertEquals(meta, tool.meta());
     }
 
     @Test
-    void withOutputSchemaPreservesInputSchema() {
-        Map<String, Object> inputSchema = Map.of("type", "object",
-                "properties", Map.of("q", Map.of("type", "string")));
-        McpSchema.Tool original = toolWithSchema("io_tool", inputSchema);
-        McpSchema.Tool with = McpSdkDetector.bridge()
-                .withOutputSchema(original, Map.of("type", "object"));
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> returned = McpSdkDetector.bridge().getInputSchema(with);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> props = (Map<String, Object>) returned.get("properties");
-        assertNotNull(props);
-        assertTrue(props.containsKey("q"),
-                "withOutputSchema must preserve the original input schema");
-    }
-
-    @Test
-    void withOutputSchemaSetsOutputSchema() {
-        McpSchema.Tool with = McpSdkDetector.bridge().withOutputSchema(
-                simpleTool("out_test"),
-                Map.of("type", "object", "properties", Map.of("result", Map.of("type", "string"))));
-        assertNotNull(with.outputSchema(), "outputSchema must be set after withOutputSchema()");
+    void fourArgumentBuildToolHasNoTitleOrMeta() {
+        McpSchema.Tool tool = McpSdkDetector.bridge().buildTool("plain", "desc",
+                Map.of("type", "object"), null);
+        assertNull(tool.title());
+        assertNull(tool.meta());
     }
 }

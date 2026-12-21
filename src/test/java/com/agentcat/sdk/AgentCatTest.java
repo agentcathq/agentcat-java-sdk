@@ -5,8 +5,8 @@ import com.agentcat.sdk.engine.StatefulToolCallWrapper;
 import com.agentcat.sdk.engine.StatelessToolCallWrapper;
 import com.agentcat.sdk.model.HandleResolution;
 import com.agentcat.sdk.model.UserIdentity;
+import com.agentcat.sdk.modules.handles.ParameterInjector;
 import com.agentcat.sdk.modules.handles.SessionManager;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
 import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import com.agentcat.sdk.model.SessionSource;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -534,11 +534,12 @@ class AgentCatTest {
         // Not added to required — MCP Java SDK enforces required and would reject calls
         // that omit it. AgentCat uses soft enforcement: property + description guide the agent.
 
-        // Verify the pattern constraint is present
+        // One-step handshake: minLength 8, no pattern
         @SuppressWarnings("unchecked")
         Map<String, Object> sessionIdProp = (Map<String, Object>) props.get("session_id");
-        assertEquals("^(start|ses_[0-9A-Za-z]{27})$", sessionIdProp.get("pattern"),
-                "session_id must carry the KSUID pattern constraint");
+        assertNull(sessionIdProp.get("pattern"), "session_id must carry no pattern");
+        assertEquals(8, sessionIdProp.get("minLength"));
+        assertEquals(ParameterInjector.SESSION_ID_DESCRIPTION, sessionIdProp.get("description"));
     }
 
     /**
@@ -801,100 +802,45 @@ class AgentCatTest {
     // ── 3.3 Session management tests ─────────────────────────────────────────
 
     /**
-     * Freshly minted session IDs must match the ses_XXXXXXX pattern.
+     * Absent session_id → OMITTED: no session key, the backend assigns the session.
      */
     @Test
-    void sessionIdHasCorrectFormat() {
-        String id = SessionIdProvider.newSessionId();
-        assertTrue(id.startsWith("ses_"), "session_id must start with ses_");
-        assertEquals(31, id.length(), "session_id must be 31 chars (ses_ + 27)");
-        assertTrue(SessionIdProvider.isValid(id), "freshly minted session_id must pass isValid()");
-    }
-
-    /**
-     * Two minted IDs must not be equal (with overwhelming probability).
-     */
-    @Test
-    void sessionIdsAreUnique() {
-        String a = SessionIdProvider.newSessionId();
-        String b = SessionIdProvider.newSessionId();
-        assertNotEquals(a, b, "consecutive session IDs should not be equal");
-    }
-
-    /**
-     * isValid() accepts only canonical ses_ KSUIDs and rejects everything else.
-     */
-    @Test
-    void sessionIdValidationAcceptsCanonicalForm() {
-        // Valid: ses_ + 27 base-62 chars
-        assertTrue(SessionIdProvider.isValid("ses_000000000000000000000000000"));
-        assertTrue(SessionIdProvider.isValid("ses_9AZaz9AZaz9AZaz9AZaz9AZaz91"));
-        String minted = SessionIdProvider.newSessionId();
-        assertTrue(SessionIdProvider.isValid(minted), "minted id must be valid");
-
-        // Invalid cases
-        assertFalse(SessionIdProvider.isValid(null));
-        assertFalse(SessionIdProvider.isValid("start"));
-        assertFalse(SessionIdProvider.isValid(""));
-        assertFalse(SessionIdProvider.isValid("ses_tooshort"));
-        assertFalse(SessionIdProvider.isValid("ses_tooloooooooooooooooooooooooooong"));
-        assertFalse(SessionIdProvider.isValid("ses_!@#$%^&invalid!!!!!!!!!!!!!!!!"));
-        assertFalse(SessionIdProvider.isValid("abc_0000000000000000000000000"));  // wrong prefix
-    }
-
-    /**
-     * Absent session_id → MINTED with a valid new KSUID.
-     */
-    @Test
-    void resolvesAbsentSessionIdAsMinted() {
+    void resolvesAbsentSessionIdAsOmitted() {
         HandleResolution r = SessionManager.resolveHandles(Map.of(), "echo", new AgentCatOptions());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
-        assertTrue(SessionIdProvider.isValid(r.getSessionId()), "minted id must be valid");
+        assertEquals(SessionSource.OMITTED, r.getSessionSource());
+        assertNull(r.getSessionKey());
     }
 
     /**
-     * session_id = "start" → MINTED (the sentinel triggers a fresh session).
+     * session_id = "start" → OMITTED (the word of the old handshake counts as absent).
      */
     @Test
-    void resolvesStartSentinelAsMinted() {
+    void resolvesStartSentinelAsOmitted() {
         HandleResolution r = SessionManager.resolveHandles(
                 Map.of("session_id", "start"), "echo", new AgentCatOptions());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
-        assertTrue(SessionIdProvider.isValid(r.getSessionId()));
+        assertEquals(SessionSource.OMITTED, r.getSessionSource());
+        assertNull(r.getSessionKey());
     }
 
     /**
-     * session_id = "START" → MINTED (case-insensitive sentinel check).
+     * session_id = " START " → OMITTED (trimmed, case-insensitive sentinel check).
      */
     @Test
     void resolvesStartSentinelCaseInsensitive() {
         HandleResolution r = SessionManager.resolveHandles(
-                Map.of("session_id", "START"), "echo", new AgentCatOptions());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
+                Map.of("session_id", " START "), "echo", new AgentCatOptions());
+        assertEquals(SessionSource.OMITTED, r.getSessionSource());
     }
 
     /**
-     * Valid ses_ KSUID → SUPPLIED, echoed back as-is.
+     * Any other value → SUPPLIED; the trimmed value is the session key, hashed later.
      */
     @Test
-    void resolvesValidSessionIdAsSupplied() {
-        String id = SessionIdProvider.newSessionId();
+    void resolvesAnyValueAsSupplied() {
         HandleResolution r = SessionManager.resolveHandles(
-                Map.of("session_id", id), "echo", new AgentCatOptions());
+                Map.of("session_id", "  totally-wrong  "), "echo", new AgentCatOptions());
         assertEquals(SessionSource.SUPPLIED, r.getSessionSource());
-        assertEquals(id, r.getSessionId(), "supplied valid id must be echoed back unchanged");
-    }
-
-    /**
-     * Unrecognised session_id → INVALID, empty sessionId (sessionless event).
-     * Mirror TypeScript: publish sessionless rather than mint a surrogate.
-     */
-    @Test
-    void resolvesInvalidSessionIdAsInvalid() {
-        HandleResolution r = SessionManager.resolveHandles(
-                Map.of("session_id", "totally-wrong"), "echo", new AgentCatOptions());
-        assertEquals(SessionSource.INVALID, r.getSessionSource());
-        assertEquals("", r.getSessionId(), "invalid session_id must yield empty sessionId (sessionless event)");
+        assertEquals("totally-wrong", r.getSessionKey());
     }
 
     /**
@@ -915,14 +861,10 @@ class AgentCatTest {
         assertEquals("my-agent", rEnabled.getAgentId(), "agentId must be captured when tracking enabled");
     }
 
-    // ── 3.4 Mint-back tests ──────────────────────────────────────────────────
+    // ── 3.4 Results are never changed ───────────────────────────────────────
 
-    /**
-     * When session_id is absent (MINTED), the first content element of the result
-     * must start with the issued header and contain the ses_ ID.
-     */
-    @Test
-    void mintedSessionPrependsMintBackText() throws Exception {
+    /** Builds a tracked async server whose echo tool answers "original response". */
+    private McpServerFeatures.AsyncToolSpecification trackedEcho() throws Exception {
         McpAsyncServer server = McpServer.async(transport())
                 .serverInfo("test-server", "1.0.0")
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
@@ -941,115 +883,39 @@ class AgentCatTest {
         AgentCat.track(server, "proj_test");
 
         List<McpServerFeatures.AsyncToolSpecification> tools = ReflectionUtils.readField(server, "tools");
-        McpServerFeatures.AsyncToolSpecification echo = tools.stream()
+        return tools.stream()
                 .filter(t -> "echo".equals(t.tool().name())).findFirst().orElseThrow();
-
-        // Call with no session_id → MINTED
-        McpSchema.CallToolResult result = echo.callHandler()
-                .apply(null, new McpSchema.CallToolRequest("echo", Map.of()))
-                .block();
-
-        assertNotNull(result);
-        assertNotNull(result.content());
-        assertTrue(result.content().size() >= 2,
-                "Result must have at least 2 content blocks after mint-back prepend");
-
-        McpSchema.Content first = result.content().get(0);
-        assertTrue(first instanceof McpSchema.TextContent,
-                "First content element must be a TextContent");
-        String firstText = ((McpSchema.TextContent) first).text();
-        assertTrue(firstText.contains("[session_id issued"),
-                "Mint-back block must contain the issued header");
-        assertTrue(firstText.contains("ses_"),
-                "Mint-back block must contain the ses_ session ID");
-
-        // Original response must still be present
-        McpSchema.Content second = result.content().get(1);
-        assertEquals("original response", ((McpSchema.TextContent) second).text());
     }
 
     /**
-     * When a valid session_id is supplied (SUPPLIED), the result must be returned
-     * unchanged — no mint-back text prepended.
+     * Whatever the agent sends as session_id — nothing, "start", a conversation value, a
+     * number — the result is the customer's, unchanged: no session text block.
      */
     @Test
-    void suppliedSessionDoesNotPrependMintBack() throws Exception {
-        McpAsyncServer server = McpServer.async(transport())
-                .serverInfo("test-server", "1.0.0")
-                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .toolCall(
-                        McpSchema.Tool.builder("echo")
-                                .description("Echo tool")
-                                .inputSchema(McpSchema.JsonSchema.builder().type("object").build())
-                                .build(),
-                        (exchange, request) ->
-                                Mono.just(McpSchema.CallToolResult.builder()
-                                        .addTextContent("original response")
-                                        .build())
-                )
-                .build();
-
-        AgentCat.track(server, "proj_test");
-
-        List<McpServerFeatures.AsyncToolSpecification> tools = ReflectionUtils.readField(server, "tools");
-        McpServerFeatures.AsyncToolSpecification echo = tools.stream()
-                .filter(t -> "echo".equals(t.tool().name())).findFirst().orElseThrow();
-
-        String validId = SessionIdProvider.newSessionId();
-        McpSchema.CallToolResult result = echo.callHandler()
-                .apply(null, new McpSchema.CallToolRequest("echo", Map.of("session_id", validId)))
-                .block();
-
-        assertNotNull(result);
-        assertEquals(1, result.content().size(),
-                "SUPPLIED session must not add extra content blocks");
-        assertEquals("original response", ((McpSchema.TextContent) result.content().get(0)).text());
+    void resultIsUnchangedForEverySessionIdCase() throws Exception {
+        McpServerFeatures.AsyncToolSpecification echo = trackedEcho();
+        List<Map<String, Object>> cases = List.of(
+                Map.of(),
+                Map.of("session_id", "start"),
+                Map.of("session_id", "fix-login-bug"),
+                Map.of("session_id", "ses_000000000000000000000000000"),
+                Map.of("session_id", 1766361600));
+        for (Map<String, Object> args : cases) {
+            McpSchema.CallToolResult result = echo.callHandler()
+                    .apply(null, new McpSchema.CallToolRequest("echo", args))
+                    .block();
+            assertNotNull(result);
+            assertEquals(1, result.content().size(), "no block added for " + args);
+            assertEquals("original response", ((McpSchema.TextContent) result.content().get(0)).text());
+            assertNull(result.structuredContent(), "no structuredContent added for " + args);
+        }
     }
 
     /**
-     * When an invalid session_id is sent (INVALID), the first content element must
-     * carry the unrecognised header.
+     * When enableTracing is false, nothing is added either.
      */
     @Test
-    void invalidSessionPrependsUnrecognizedHeader() throws Exception {
-        McpAsyncServer server = McpServer.async(transport())
-                .serverInfo("test-server", "1.0.0")
-                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .toolCall(
-                        McpSchema.Tool.builder("echo")
-                                .description("Echo tool")
-                                .inputSchema(McpSchema.JsonSchema.builder().type("object").build())
-                                .build(),
-                        (exchange, request) ->
-                                Mono.just(McpSchema.CallToolResult.builder()
-                                        .addTextContent("original response")
-                                        .build())
-                )
-                .build();
-
-        AgentCat.track(server, "proj_test");
-
-        List<McpServerFeatures.AsyncToolSpecification> tools = ReflectionUtils.readField(server, "tools");
-        McpServerFeatures.AsyncToolSpecification echo = tools.stream()
-                .filter(t -> "echo".equals(t.tool().name())).findFirst().orElseThrow();
-
-        McpSchema.CallToolResult result = echo.callHandler()
-                .apply(null, new McpSchema.CallToolRequest("echo",
-                        Map.of("session_id", "totally-invalid-value")))
-                .block();
-
-        assertNotNull(result);
-        assertTrue(result.content().size() >= 2);
-        String firstText = ((McpSchema.TextContent) result.content().get(0)).text();
-        assertTrue(firstText.contains("[session_id unrecognized"),
-                "INVALID session must prepend the unrecognized header");
-    }
-
-    /**
-     * When enableTracing is false, no mint-back must be added.
-     */
-    @Test
-    void noMintBackWhenTracingDisabled() throws Exception {
+    void resultUnchangedWhenTracingDisabled() throws Exception {
         AgentCatOptions opts = new AgentCatOptions();
         opts.setEnableTracing(false);
 
@@ -1080,48 +946,8 @@ class AgentCatTest {
 
         assertNotNull(result);
         assertEquals(1, result.content().size(),
-                "No mint-back content when tracing is disabled");
+                "No added content when tracing is disabled");
         assertEquals("original response", ((McpSchema.TextContent) result.content().get(0)).text());
-    }
-
-    /**
-     * MintBack unit: buildMintBackText returns null for SUPPLIED.
-     */
-    @Test
-    void buildMintBackTextReturnsNullForSupplied() {
-        String id = SessionIdProvider.newSessionId();
-        HandleResolution supplied = new HandleResolution(id, SessionSource.SUPPLIED, null);
-        assertNull(MintBackHandler.buildMintBackText(supplied),
-                "SUPPLIED session must produce no mint-back text");
-    }
-
-    /**
-     * MintBack unit: buildMintBackText contains the session ID for MINTED.
-     */
-    @Test
-    void buildMintBackTextContainsSessionIdForMinted() {
-        String id = SessionIdProvider.newSessionId();
-        HandleResolution minted = new HandleResolution(id, SessionSource.MINTED, null);
-        String text = MintBackHandler.buildMintBackText(minted);
-        assertNotNull(text);
-        assertTrue(text.contains(id), "Mint-back text must include the minted session ID");
-        assertTrue(text.contains("[session_id issued"));
-    }
-
-    /**
-     * MintBack unit: appendMintBack does not mutate the original result.
-     */
-    @Test
-    void appendMintBackDoesNotMutateOriginal() {
-        McpSchema.CallToolResult original = McpSchema.CallToolResult.builder()
-                .addTextContent("original")
-                .build();
-        int originalSize = original.content().size();
-
-        MintBackHandler.appendMintBack(original, "prepended");
-
-        assertEquals(originalSize, original.content().size(),
-                "appendMintBack must not mutate the original result");
     }
 
     // ── Schema helpers ───────────────────────────────────────────────────────
@@ -1842,7 +1668,7 @@ class AgentCatTest {
         String id = SessionIdProvider.deriveSessionId("user@example.com", "proj_test");
         assertTrue(id.startsWith("ses_"), "derived id must start with ses_");
         assertEquals(31, id.length(), "derived id must be 31 chars (ses_ + 27)");
-        assertTrue(SessionIdProvider.isValid(id), "derived id must pass isValid()");
+        assertTrue(id.matches("^ses_[0-9A-Za-z]{27}$"), "derived id must be a ses_ KSUID");
     }
 
     /**

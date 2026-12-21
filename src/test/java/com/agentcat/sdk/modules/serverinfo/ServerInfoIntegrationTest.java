@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ServerInfoIntegrationTest extends HeartbeatTestSupport {
 
     private static final McpSchema.CallToolRequest ALPHA_CALL = new McpSchema.CallToolRequest("alpha",
-            Map.of("q", "x", "session_id", "start", "context", "Checking the heartbeat."));
+            Map.of("q", "x", "session_id", "conv-heartbeat", "context", "Checking the heartbeat."));
 
     private final EventCapture capture = new EventCapture();
     private HttpServletStreamableServerTransportProvider transport;

@@ -162,7 +162,7 @@ class LateRegistrationTest {
             capture.flush();
             PublishEventRequest event = capture.findByTool("late_loose");
             assertNotNull(event, "event must be published");
-            assertEquals(sessionId, event.getSessionId(),
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId(),
                     "supplied session_id must be on the event");
             assertEquals("late strip test", event.getUserIntent(),
                     "context must be captured as userIntent on the event");
@@ -214,11 +214,10 @@ class LateRegistrationTest {
     }
 
     @Test
-    void mintBackIncludedInLateRegisteredToolResponse() throws Exception {
-        // ported from: mint-back included in late-registered tool response
+    void lateRegisteredToolResponseIsUnchanged() throws Exception {
+        // ported from: late-registered tool response is returned unchanged
         //
-        // On the first call without a session_id, the SDK mints a new session_id
-        // and prepends a mint-back block to the response content.
+        // A call without a session_id adds nothing to the response content.
         var transport = HttpServletStreamableServerTransportProvider.builder().build();
 
         McpSyncServer server = McpServer.sync(transport)
@@ -246,21 +245,16 @@ class LateRegistrationTest {
         try (McpTestContext ctx = McpTestContext.start(transport, server)) {
             ctx.client().listTools();
 
-            // First call without session_id → SDK mints one and adds mint-back
+            // Call without session_id → nothing is added
             McpSchema.CallToolResult result = ctx.client().callTool(
                     new McpSchema.CallToolRequest("late_tool",
                             Map.of("message", "hello",
-                                   "context", "mint-back test")));
+                                   "context", "unchanged result test")));
 
-            String mintBack = TestUtils.mintBackOf(result);
-            assertNotNull(mintBack, "mint-back block must be present in the response");
-            assertTrue(mintBack.contains("[session_id issued"),
-                    "mint-back must announce the issued session_id, got: " + mintBack);
-
-            // Tool response must also be present (after the mint-back block)
+            assertNull(TestUtils.mintBackOf(result), "nothing is prepended");
             List<String> texts = TestUtils.textContents(result);
-            assertTrue(texts.stream().anyMatch(t -> t.contains("Processed: hello")),
-                    "tool response must be present alongside mint-back, got: " + texts);
+            assertEquals(List.of("Processed: hello"), texts,
+                    "the tool response is the only content, got: " + texts);
         }
     }
 }

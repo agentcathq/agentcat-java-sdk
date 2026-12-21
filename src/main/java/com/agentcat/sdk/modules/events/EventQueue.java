@@ -5,9 +5,11 @@ import com.agentcat.sdk.config.AgentCatConstants;
 import static com.agentcat.sdk.logging.AgentCatLogger.writeToLog;
 import com.agentcat.sdk.model.PendingHooks;
 import com.agentcat.sdk.model.QueuedEvent;
+import com.agentcat.sdk.model.SessionSource;
 import com.agentcat.sdk.model.ServerContext;
 import com.agentcat.sdk.model.UserIdentity;
 import com.agentcat.sdk.modules.handles.HandleTags;
+import com.agentcat.sdk.modules.handles.JsJson;
 import com.agentcat.sdk.modules.handles.ParameterInjector;
 import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import com.agentcat.sdk.modules.pipeline.PayloadRedactor;
@@ -476,50 +478,74 @@ public final class EventQueue {
         if (hooks.pendingTags()       != null) all.add(hooks.pendingTags());
         if (hooks.pendingProperties() != null) all.add(hooks.pendingProperties());
 
-        if (all.isEmpty()) return;
-
-        try {
-            // Wait for all hooks concurrently (worst case: one timeout budget, not four)
-            CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
-                    .get(HOOK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        } catch (Exception e) {
-            writeToLog("Pending hook resolution timed out or failed — publishing event with partial data: "
-                    + e.getMessage());
+        if (!all.isEmpty()) {
+            try {
+                // Wait for all hooks concurrently (worst case: one timeout budget, not four)
+                CompletableFuture.allOf(all.toArray(new CompletableFuture[0]))
+                        .get(HOOK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (Exception e) {
+                writeToLog("Pending hook resolution timed out or failed — publishing event with partial data: "
+                        + e.getMessage());
+            }
         }
 
         // Apply each result, guarding against individual futures that may have failed
         applyPendingSessionId(ev);
         applyPendingIdentity(ev);
+        // After identify: the actor is part of the hash.
+        applyConversationSessionId(ev);
         applyPendingTags(ev);
         applyPendingProperties(ev);
     }
 
+    /**
+     * Prompted mode: the session ID is a hash of the agent's conversation value, the project,
+     * the actor (when {@code identify} resolved one) and the UTC date of the event timestamp.
+     * It runs here because identity settles only in this stage.
+     */
+    private void applyConversationSessionId(QueuedEvent ev) {
+        String sessionKey = ev.getPendingHooks().sessionKey();
+        if (sessionKey == null) return;
+        try {
+            UserIdentity actor = ev.getActor();
+            String actorId = actor != null && actor.userId != null && !actor.userId.isEmpty()
+                    ? actor.userId : null;
+            String projectId = ev.getProjectId() != null && !ev.getProjectId().isEmpty()
+                    ? ev.getProjectId() : null;
+            ev.setSessionId(SessionIdProvider.deriveConversationSessionId(
+                    sessionKey, projectId, actorId, ev.getCallTime()));
+        } catch (Exception e) {
+            writeToLog("session ID derivation failed — publishing event without a session ID: "
+                    + e.getMessage());
+        }
+    }
+
+    /**
+     * Hook mode: a non-empty hook value (trimmed) derives the deterministic session ID. A
+     * {@code null} or empty value, a throw or a timeout leaves the event without a session ID,
+     * tagged {@code omitted}, and the AgentCat backend assigns the session. No random session
+     * ID is ever created.
+     */
     private void applyPendingSessionId(QueuedEvent ev) {
         CompletableFuture<String> f = ev.getPendingHooks().pendingSessionId();
         if (f == null) return;
+        String hookValue = null;
         if (!f.isDone()) {
-            // Hook hasn't resolved by event-processing time — mint a new ID so the event
-            // is never published with a blank sessionId. Mirrors TypeScript settleWithTimeout:
-            // timeout resolves to null, sessionFromHookValue then mints.
-            writeToLog("resolveSessionId hook not done in time — minting session");
-            ev.setSessionId(SessionIdProvider.newSessionId());
-            updateSessionSourceTag(ev, "minted");
-            return;
-        }
-        try {
-            String hookValue = f.getNow(null);
-            if (hookValue != null) {
-                ev.setSessionId(SessionIdProvider.deriveSessionId(hookValue, ev.getProjectId()));
-            } else {
-                // null → silent mint (warn: agent can never learn a silently minted ID)
-                ev.setSessionId(SessionIdProvider.newSessionId());
-                updateSessionSourceTag(ev, "minted");
-                writeToLog("resolveSessionId hook returned null — minting session silently");
+            // Mirrors TypeScript settleWithTimeout: a timeout resolves to null.
+            writeToLog("resolveSessionId hook not done in time — publishing event without a session ID");
+        } else {
+            try {
+                hookValue = f.getNow(null);
+            } catch (Exception e) {
+                writeToLog("resolveSessionId hook result failed: " + e.getMessage());
             }
-        } catch (Exception e) {
-            writeToLog("resolveSessionId hook result failed: " + e.getMessage());
-            ev.setSessionId(SessionIdProvider.newSessionId());
-            updateSessionSourceTag(ev, "minted");
+        }
+        String trimmed = hookValue != null ? JsJson.trim(hookValue) : "";
+        if (!trimmed.isEmpty()) {
+            ev.setSessionId(SessionIdProvider.deriveSessionId(trimmed, ev.getProjectId()));
+        } else {
+            ev.setSessionId("");
+            updateSessionSourceTag(ev, SessionSource.OMITTED.wireValue());
         }
     }
 

@@ -76,15 +76,18 @@ class AgentCatCompat018xTest {
     }
 
     @Test
-    void sessionIdCarriesPatternConstraint() throws Exception {
+    void sessionIdCarriesMinLengthAndNoPattern() throws Exception {
         McpSyncServer server = buildServer();
         AgentCat.track(server, "proj_test");
 
         @SuppressWarnings("unchecked")
         Map<String, Object> sessionIdProp = (Map<String, Object>)
                 schemaProps(getToolSchema(server, "get_students")).get("session_id");
-        assertEquals("^(start|ses_[0-9A-Za-z]{27})$", sessionIdProp.get("pattern"),
-                "session_id must carry the KSUID pattern constraint on MCP 0.18.x");
+        assertNull(sessionIdProp.get("pattern"), "session_id has no pattern on MCP 0.18.x");
+        assertEquals(8, ((Number) sessionIdProp.get("minLength")).intValue(),
+                "session_id carries minLength 8 on MCP 0.18.x");
+        assertEquals(com.agentcat.sdk.modules.handles.ParameterInjector.SESSION_ID_DESCRIPTION,
+                sessionIdProp.get("description"));
     }
 
     @Test
@@ -106,6 +109,51 @@ class AgentCatCompat018xTest {
 
         assertTrue(getTools(server).stream().anyMatch(t -> "get_more_tools".equals(t.tool().name())),
                 "get_more_tools must be added after track() on MCP 0.18.x");
+    }
+
+    private static McpSchema.Tool getMoreTools(McpSyncServer server) throws Exception {
+        return getTools(server).stream().map(McpServerFeatures.AsyncToolSpecification::tool)
+                .filter(t -> "get_more_tools".equals(t.name())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void getMoreToolsHasTitleAndNoSchemesByDefault() throws Exception {
+        McpSyncServer server = buildServer();
+        AgentCat.track(server, "proj_test");
+
+        McpSchema.Tool gmt = getMoreTools(server);
+        assertEquals(com.agentcat.sdk.tools.GetMoreTools.TITLE, gmt.title(), "title on MCP 0.18.x");
+        assertEquals(com.agentcat.sdk.tools.GetMoreTools.DESCRIPTION, gmt.description());
+        assertTrue(gmt.meta() == null || !gmt.meta().containsKey("securitySchemes"),
+                "no customer tool declares schemes: none");
+    }
+
+    @Test
+    void getMoreToolsCarriesTheSecuritySchemesOption() throws Exception {
+        McpSyncServer server = buildServer();
+        AgentCat.track(server, "proj_test", new AgentCatOptions().setGetMoreToolsSecuritySchemes(
+                List.of(ToolSecurityScheme.oauth2("read"))));
+
+        assertEquals(List.of(Map.of("type", "oauth2", "scopes", List.of("read"))),
+                getMoreTools(server).meta().get("securitySchemes"), "_meta on MCP 0.18.x");
+    }
+
+    @Test
+    void resultIsReturnedUnchanged() throws Exception {
+        McpSyncServer server = buildServer();
+        AgentCat.track(server, "proj_test");
+
+        for (Object value : new Object[] {null, "start", "fix-login-bug", 1766361600}) {
+            Map<String, Object> args = new HashMap<>();
+            args.put("user_id", "u");
+            if (value != null) args.put("session_id", value);
+            McpSchema.CallToolResult result = getTools(server).stream()
+                    .filter(t -> "get_students".equals(t.tool().name())).findFirst().orElseThrow()
+                    .callHandler().apply(null, new McpSchema.CallToolRequest("get_students", args)).block();
+            assertEquals(1, result.content().size(), "nothing prepended for " + value);
+            assertEquals("ok", ((McpSchema.TextContent) result.content().get(0)).text());
+            assertNull(result.structuredContent());
+        }
     }
 
     // ── Handler invocation ────────────────────────────────────────────────────

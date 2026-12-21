@@ -3,34 +3,34 @@ package com.agentcat.sdk.model;
 
 /**
  * Result of resolving the AgentCat handle parameters for a single tool call.
+ *
+ * <p>The resolution carries no session ID: the session ID is a hash that includes the actor,
+ * and the {@code identify} hook settles only in the background event pipeline, so the
+ * pipeline derives it there from {@link #getSessionKey()}.
  */
 public class HandleResolution {
 
-    private String sessionId;
     private SessionSource sessionSource;
+    /**
+     * The conversation value that the agent sent as {@code session_id}, trimmed, before
+     * hashing. Set only when the source is {@link SessionSource#SUPPLIED}.
+     */
+    private String sessionKey;
     private String agentId;
     /** {@code "supplied"} when the agent provided an {@code agent_id}; {@code null} otherwise. */
     private String agentSource;
 
-    public HandleResolution(String sessionId, SessionSource sessionSource,
+    public HandleResolution(SessionSource sessionSource, String sessionKey,
                             String agentId, String agentSource) {
-        this.sessionId     = sessionId;
         this.sessionSource = sessionSource;
+        this.sessionKey    = sessionKey;
         this.agentId       = agentId;
         this.agentSource   = agentSource;
     }
 
-    /** Convenience constructor — no agent-source information. */
-    public HandleResolution(String sessionId, SessionSource sessionSource, String agentId) {
-        this(sessionId, sessionSource, agentId, agentId != null ? "supplied" : null);
-    }
-
-    public String getSessionId() {
-        return sessionId;
-    }
-
-    public void setSessionId(String sessionId) {
-        this.sessionId = sessionId;
+    /** Convenience constructor — the agent source follows the agent ID. */
+    public HandleResolution(SessionSource sessionSource, String sessionKey, String agentId) {
+        this(sessionSource, sessionKey, agentId, agentId != null ? "supplied" : null);
     }
 
     public SessionSource getSessionSource() {
@@ -39,6 +39,15 @@ public class HandleResolution {
 
     public void setSessionSource(SessionSource sessionSource) {
         this.sessionSource = sessionSource;
+    }
+
+    /** The conversation value the agent sent, before hashing; {@code null} unless supplied. */
+    public String getSessionKey() {
+        return sessionKey;
+    }
+
+    public void setSessionKey(String sessionKey) {
+        this.sessionKey = sessionKey;
     }
 
     public String getAgentId() {

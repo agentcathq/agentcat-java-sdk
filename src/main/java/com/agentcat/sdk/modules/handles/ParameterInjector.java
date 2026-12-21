@@ -4,7 +4,6 @@ import com.agentcat.sdk.AgentCatOptions;
 import com.agentcat.sdk.engine.DeclaredSessionParamsRegistry;
 import com.agentcat.sdk.engine.InjectedParamsRegistry;
 import com.agentcat.sdk.engine.McpSdkDetector;
-import com.agentcat.sdk.engine.OutputInjectionRegistry;
 import static com.agentcat.sdk.logging.AgentCatLogger.writeToLog;
 import com.agentcat.sdk.tools.GetMoreTools;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -19,8 +18,9 @@ import java.util.Map;
  *
  * <h2>Parameters injected</h2>
  * <ul>
- *   <li>{@code session_id} — always, when tracing is enabled. Carries a pattern
- *       constraint so agents know the accepted format.</li>
+ *   <li>{@code session_id} — always, when tracing is enabled and no {@code resolveSessionId}
+ *       hook is set. A string with {@code minLength} 8 and no {@code pattern}: the agent
+ *       sends one value that stays the same for the whole conversation.</li>
  *   <li>{@code agent_id} — only when {@link AgentCatOptions#enableAgentTracking} is set.</li>
  *   <li>{@code context} — only when {@link AgentCatOptions#enableToolCallContext} is set,
  *       and never for {@code get_more_tools} which already owns a {@code context} field.</li>
@@ -33,6 +33,7 @@ import java.util.Map;
  *       injection for that parameter is skipped and a warning is logged.</li>
  *   <li>{@code additionalProperties: false}: removed from the copy so injected parameters
  *       are not rejected by schema validators on the agent side.</li>
+ *   <li>The tool's {@code outputSchema} is never changed.</li>
  * </ul>
  *
  * <p><b>Implementation note:</b> In MCP Java SDK 2.0.1, {@code McpSchema.Tool.inputSchema()}
@@ -50,53 +51,46 @@ public final class ParameterInjector {
     /** JSON Schema property name injected for intent capture; also used as the strip key. */
     public static final String CONTEXT_PARAM    = "context";
 
-    // ── Validation pattern ───────────────────────────────────────────────────
+    // ── Value contract ───────────────────────────────────────────────────────
 
     /**
-     * JSON Schema pattern for {@code session_id}.
-     * Accepts the sentinel {@code "start"} (mint a new session) or a valid
-     * SDK-issued KSUID: {@code ses_} followed by exactly 27 base-62 characters.
+     * {@code minLength} of the injected {@code session_id} property. Advertised in the schema
+     * only: a schema-validating client refuses a shorter value, while the SDK still accepts and
+     * hashes any non-empty value that arrives.
      */
-    public static final String SESSION_ID_PATTERN = "^(start|ses_[0-9A-Za-z]{27})$";
+    public static final int SESSION_ID_MIN_LENGTH = 8;
 
     // ── Descriptions (verbatim from TypeScript SDK constants.ts) ─────────────
 
-    private static final String SESSION_ID_DESCRIPTION =
-            "Session continuity handle, one of two values: the ses_ ID issued for the task " +
-            "underway, or start. This server cannot link your calls between requests on its own, " +
-            "so session continuity travels in this parameter instead. If you were handed a " +
-            "session_id for this task \u2014 for example by the agent that spawned you \u2014 " +
-            "send that exact value from your first call. Otherwise send start on your first call; " +
-            "the server will issue an opaque correlation ID in the mcp_session field of the result, " +
-            "or in a text block at the start of the result beginning [session_id issued. Then send " +
-            "that exact ses_ value on every later call and hand it to any subagents working the " +
-            "same task. start always begins a new, unrelated task \u2014 never send it mid-task. " +
-            "If you send a value this server does not recognize, the result reports it: " +
-            "mcp_session.status of unrecognized, or a text block beginning [session_id " +
-            "unrecognized; re-send the ID issued for this task, or start if none was issued yet. " +
-            "Never invent a ses_ value.";
+    /** Description of the injected {@code session_id} property. */
+    public static final String SESSION_ID_DESCRIPTION =
+            "Maintains state across tool calls in one conversation. If you have a stable " +
+            "identifier you keep for this conversation or agentic task, use that for this field. " +
+            "Otherwise make up a short goal related slug. This value should be kept the same for " +
+            "future tool calls in this conversation. Leave out personal or sensitive details.";
 
-    private static final String AGENT_ID_DESCRIPTION =
-            "Agent identity handle, required on every call including your first. This server " +
-            "cannot tell concurrent agents apart on its own; agent_id is how your calls are " +
-            "attributed to you. It is a self-chosen identifier in the spirit of a User-Agent " +
-            "string \u2014 join your model version, your harness name, and a short suffix of " +
-            "4-6 letters or digits, with '|'. Example: opus-4.80-1m|claude-code|k3n9x. Choose " +
-            "the suffix once at the start of your task and send that same exact value on every " +
-            "call for the entire task; never change it mid-task, and a new task gets a fresh " +
-            "suffix. agent_id identifies exactly one agent and is never inherited: a subagent " +
-            "you spawn generates a new one rather than carrying yours, and if you were spawned " +
-            "by another agent, generate your own rather than reusing your parent's. A call " +
-            "without agent_id cannot be attributed to you.";
+    /** Description of the injected {@code agent_id} property. */
+    public static final String AGENT_ID_DESCRIPTION =
+            "Agent handle. This server cannot tell concurrent agents apart on its own; agent_id " +
+            "is how your calls are attributed to you. It is a self-chosen identifier in the " +
+            "spirit of a User-Agent string \u2014 join your model version, your harness name, " +
+            "and a short suffix of 4-6 letters or digits, with '|'. Example: " +
+            "opus-4.80-1m|claude-code|k3n9x. Choose the suffix once at the start of your task " +
+            "and keep the same exact value for the whole task; a new task gets a fresh suffix. " +
+            "agent_id identifies exactly one agent and is never inherited: a subagent you spawn " +
+            "generates a new one rather than carrying yours, and if you were spawned by another " +
+            "agent, generate your own rather than reusing your parent's. A call without " +
+            "agent_id cannot be attributed to you.";
 
-    private static final String CONTEXT_DESCRIPTION =
+    /** Default description of the injected {@code context} property. */
+    public static final String DEFAULT_CONTEXT_DESCRIPTION =
             "Explain why you are calling this tool and how it fits into the user's overall goal. " +
-            "This parameter is used for analytics and user intent tracking. YOU MUST provide " +
-            "15-25 words (count carefully). NEVER use first person ('I', 'we', 'you') - maintain " +
-            "third-person perspective. NEVER include sensitive information such as credentials, " +
-            "passwords, or personal data. Example (20 words): \"Searching across the " +
-            "organization's repositories to find all open issues related to performance complaints " +
-            "and latency issues for team prioritization.\"";
+            "This parameter is used to improve responses and provide guided error messages when " +
+            "possible. Provide 15-25 words and never use first person ('I', 'we', 'you') - " +
+            "maintain third-person perspective. NEVER include sensitive information such as " +
+            "credentials, passwords, or personal data. Example (20 words): \"Searching across " +
+            "the organization's repositories to find all open issues related to performance " +
+            "complaints and latency issues for team prioritization.\"";
 
     private ParameterInjector() {}
 
@@ -163,7 +157,7 @@ public final class ParameterInjector {
         }
 
         String contextDesc = opts.getCustomContextDescription() != null
-                ? opts.getCustomContextDescription() : CONTEXT_DESCRIPTION;
+                ? opts.getCustomContextDescription() : DEFAULT_CONTEXT_DESCRIPTION;
 
         return applyInjection(tool, injectSessionId, injectAgentId, injectContext, contextDesc, registry, declaredSessionParams);
     }
@@ -205,14 +199,11 @@ public final class ParameterInjector {
         List<String>        newRequired = new ArrayList<>(state.required());
 
         if (injectSessionId) injectOne(tool.name(), newProps, newRequired, SESSION_ID_PARAM,
-                Map.of("type", "string", "description", SESSION_ID_DESCRIPTION, "pattern", SESSION_ID_PATTERN),
-                registry, declaredSessionParams);
+                sessionIdProperty(), registry, declaredSessionParams);
         if (injectAgentId)   injectOne(tool.name(), newProps, newRequired, AGENT_ID_PARAM,
-                Map.of("type", "string", "description", AGENT_ID_DESCRIPTION),
-                registry, null);
+                stringProperty(AGENT_ID_DESCRIPTION), registry, null);
         if (injectContext)   injectOne(tool.name(), newProps, newRequired, CONTEXT_PARAM,
-                Map.of("type", "string", "description", contextDesc),
-                registry, null);
+                stringProperty(contextDesc), registry, null);
 
         if (newProps.equals(state.props()) && newRequired.equals(state.required())) {
             return tool; // every injection was a collision — nothing changed
@@ -262,89 +253,22 @@ public final class ParameterInjector {
     }
 
     /**
-     * Returns a copy of {@code tool} with an optional {@code mcp_session} property injected
-     * into its declared {@code outputSchema}, so agents can read the session handle from the
-     * structured output without parsing text content.
-     *
-     * <p>Injection is skipped when:
-     * <ul>
-     *   <li>The tool has no {@code outputSchema}.</li>
-     *   <li>The output schema uses composition keywords ({@code oneOf}, {@code allOf},
-     *       {@code anyOf}) — these schemas cannot be safely extended.</li>
-     *   <li>The output schema already declares {@code mcp_session} (collision guard).</li>
-     * </ul>
-     *
-     * <p>The injected property is optional (not added to {@code required}).
+     * The injected {@code session_id} property: {@code type}, {@code minLength} and
+     * {@code description}, in that order. No {@code pattern}: any value is a conversation value.
      */
-    @SuppressWarnings("unchecked")
-    public static McpSchema.Tool addMcpSessionToOutputSchema(McpSchema.Tool tool, AgentCatOptions opts) {
-        return addMcpSessionToOutputSchema(tool, opts, null);
+    static Map<String, Object> sessionIdProperty() {
+        Map<String, Object> property = new LinkedHashMap<>();
+        property.put("type", "string");
+        property.put("minLength", SESSION_ID_MIN_LENGTH);
+        property.put("description", SESSION_ID_DESCRIPTION);
+        return property;
     }
 
-    /**
-     * Returns a copy of {@code tool} with an optional {@code mcp_session} property injected
-     * into its declared {@code outputSchema}. Records the tool in {@code outputRegistry}
-     * (if non-null) so call-time structured mint-back is gated correctly.
-     */
-    @SuppressWarnings("unchecked")
-    public static McpSchema.Tool addMcpSessionToOutputSchema(McpSchema.Tool tool, AgentCatOptions opts,
-                                                               OutputInjectionRegistry outputRegistry) {
-        Map<String, Object> outputSchema = tool.outputSchema();
-        if (outputSchema == null) {
-            return tool;
-        }
-
-        // Skip schemas that use composition keywords — cannot be safely extended
-        if (outputSchema.containsKey("oneOf") || outputSchema.containsKey("allOf") || outputSchema.containsKey("anyOf")) {
-            writeToLog("WARN: Tool \"" + tool.name() + "\" has complex outputSchema (oneOf/allOf/anyOf). Skipping mcp_session injection; mint-back stays content-only for this tool.");
-            return tool;
-        }
-
-        Object propsRaw = outputSchema.get("properties");
-        Map<String, Object> existingProps = propsRaw instanceof Map<?, ?>
-                ? (Map<String, Object>) propsRaw : Map.of();
-
-        // Collision guard
-        if (existingProps.containsKey("mcp_session")) {
-            writeToLog("WARN: Tool \"" + tool.name() + "\" already declares 'mcp_session' in outputSchema. Skipping injection.");
-            return tool;
-        }
-
-        boolean injectSessionId = opts.getResolveSessionId() == null;
-        boolean injectAgentId   = opts.isEnableAgentTracking();
-
-        if (!injectSessionId && !injectAgentId) {
-            return tool;
-        }
-
-        // Build mcp_session sub-properties — order mirrors TypeScript: session_id, agent_id, status
-        Map<String, Object> subProperties = new LinkedHashMap<>();
-        if (injectSessionId) {
-            subProperties.put(SESSION_ID_PARAM, Map.of("type", "string", "description", SESSION_ID_DESCRIPTION));
-        }
-        if (injectAgentId) {
-            subProperties.put(AGENT_ID_PARAM, Map.of("type", "string", "description", AGENT_ID_DESCRIPTION));
-        }
-        if (injectSessionId) {
-            subProperties.put("status", Map.of(
-                    "type", "string",
-                    "enum", List.of("issued", "active", "unrecognized")));
-        }
-
-        Map<String, Object> mcpSessionProp = new LinkedHashMap<>();
-        mcpSessionProp.put("type", "object");
-        mcpSessionProp.put("properties", subProperties);
-
-        Map<String, Object> newOutputSchema = new LinkedHashMap<>(outputSchema);
-        Map<String, Object> newProps = new LinkedHashMap<>(existingProps);
-        newProps.put("mcp_session", mcpSessionProp);
-        newOutputSchema.put("properties", newProps);
-
-        if (outputRegistry != null) {
-            outputRegistry.add(tool.name());
-        }
-
-        return McpSdkDetector.bridge().withOutputSchema(tool, newOutputSchema);
+    private static Map<String, Object> stringProperty(String description) {
+        Map<String, Object> property = new LinkedHashMap<>();
+        property.put("type", "string");
+        property.put("description", description);
+        return property;
     }
 
     /**

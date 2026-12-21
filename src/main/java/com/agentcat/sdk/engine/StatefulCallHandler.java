@@ -1,7 +1,6 @@
 package com.agentcat.sdk.engine;
 
 import com.agentcat.sdk.AgentCatOptions;
-import com.agentcat.sdk.modules.handles.MintBackHandler;
 import com.agentcat.sdk.modules.serverinfo.ServerInfoTarget;
 import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpServerFeatures.AsyncToolSpecification;
@@ -29,7 +28,6 @@ class StatefulCallHandler
     private final AgentCatOptions opts;
     private final InjectedParamsRegistry registry;
     private final DeclaredSessionParamsRegistry declaredSessionParams;
-    private final OutputInjectionRegistry outputRegistry;
     private final ServerInfoTarget serverInfo;
 
     /** Backward-compatible constructor — uses legacy blind-strip (no registry). */
@@ -59,16 +57,6 @@ class StatefulCallHandler
                         String serverVersion, AgentCatOptions opts,
                         InjectedParamsRegistry registry,
                         DeclaredSessionParamsRegistry declaredSessionParams,
-                        OutputInjectionRegistry outputRegistry) {
-        this(original, projectId, serverName, serverVersion, opts, registry, declaredSessionParams, outputRegistry, null);
-    }
-
-    StatefulCallHandler(AsyncToolSpecification original,
-                        String projectId, String serverName,
-                        String serverVersion, AgentCatOptions opts,
-                        InjectedParamsRegistry registry,
-                        DeclaredSessionParamsRegistry declaredSessionParams,
-                        OutputInjectionRegistry outputRegistry,
                         ServerInfoTarget serverInfo) {
         this.original               = original;
         this.toolName               = original.tool().name();
@@ -78,7 +66,6 @@ class StatefulCallHandler
         this.opts                   = opts;
         this.registry               = registry;
         this.declaredSessionParams  = declaredSessionParams;
-        this.outputRegistry         = outputRegistry;
         this.serverInfo             = serverInfo;
     }
 
@@ -118,8 +105,7 @@ class StatefulCallHandler
                         writeToLog("[call] error tool=" + toolName + " error=" + error);
                         ToolCallWrapper.scheduleAnalytics(projectId, opts, call, null, error);
                     }
-                })
-                .map(result -> MintBackHandler.applyMintBack(result, call.handles(), opts, toolName, outputRegistry));
+                });
     }
 
     /**

@@ -20,100 +20,99 @@ class SessionManagerTest {
         return new AgentCatOptions();
     }
 
-    // ── No args / absent session_id → MINTED ────────────────────────────────────
+    private static HandleResolution resolve(Object value) {
+        Map<String, Object> args = new HashMap<>();
+        args.put("session_id", value);
+        return SessionManager.resolveHandles(args, "tool", defaultOpts());
+    }
+
+    // ── No args / absent session_id → OMITTED ───────────────────────────────────
 
     @Test
-    void nullArgsMintsFreshSession() {
+    void nullArgsIsOmitted() {
         HandleResolution r = SessionManager.resolveHandles(null, "tool", defaultOpts());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
-        assertTrue(r.getSessionId().startsWith("ses_"), "minted id must start with ses_");
+        assertEquals(SessionSource.OMITTED, r.getSessionSource());
+        assertNull(r.getSessionKey());
     }
 
     @Test
-    void emptyArgsMintsFreshSession() {
+    void emptyArgsIsOmitted() {
         HandleResolution r = SessionManager.resolveHandles(Map.of(), "tool", defaultOpts());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
+        assertEquals(SessionSource.OMITTED, r.getSessionSource());
     }
 
     @Test
-    void startSentinelLowercaseMintsFreshSession() {
-        Map<String, Object> args = Map.of("session_id", "start");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
+    void startSentinelInAnyCaseIsOmitted() {
+        for (String v : java.util.List.of("start", "START", "sTaRt", "Start")) {
+            HandleResolution r = resolve(v);
+            assertEquals(SessionSource.OMITTED, r.getSessionSource(), v);
+            assertNull(r.getSessionKey(), v);
+        }
     }
 
     @Test
-    void startSentinelUppercaseMintsFreshSession() {
-        Map<String, Object> args = Map.of("session_id", "START");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
+    void startWithSurroundingWhitespaceIsOmitted() {
+        // The value is trimmed with JavaScript's trim rules before the sentinel check.
+        assertEquals(SessionSource.OMITTED, resolve("  start  ").getSessionSource());
+        assertEquals(SessionSource.OMITTED, resolve("\u00a0start\u2028").getSessionSource());
     }
 
     @Test
-    void startSentinelMixedCaseMintsFreshSession() {
-        Map<String, Object> args = Map.of("session_id", "sTaRt");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.MINTED, r.getSessionSource());
+    void emptyOrWhitespaceStringIsOmitted() {
+        for (String v : java.util.List.of("", " ", "\t", "\u3000\ufeff")) {
+            assertEquals(SessionSource.OMITTED, resolve(v).getSessionSource(), "[" + v + "]");
+        }
     }
 
     @Test
-    void startWithLeadingSpacesYieldsInvalid() {
-        // Java SessionManager does NOT trim — whitespace-padded "start" is NOT the sentinel
-        Map<String, Object> args = Map.of("session_id", "  start  ");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.INVALID, r.getSessionSource(),
-                "Java does not trim the sentinel — \"  start  \" must resolve as INVALID");
+    void nonStringNonNumberIsOmitted() {
+        assertEquals(SessionSource.OMITTED, resolve(true).getSessionSource());
+        assertEquals(SessionSource.OMITTED, resolve(java.util.List.of("x")).getSessionSource());
+        assertEquals(SessionSource.OMITTED, resolve(Map.of("k", "v")).getSessionSource());
+        assertEquals(SessionSource.OMITTED, resolve(Double.NaN).getSessionSource());
+        assertEquals(SessionSource.OMITTED, resolve(Double.NEGATIVE_INFINITY).getSessionSource());
     }
 
-    // ── Valid ses_ → SUPPLIED ────────────────────────────────────────────────────
+    // ── Any other value → SUPPLIED, kept as the session key ──────────────────────
 
     @Test
-    void validSesIdYieldsSupplied() {
-        String validId = "ses_" + "a".repeat(27);
-        Map<String, Object> args = Map.of("session_id", validId);
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.SUPPLIED, r.getSessionSource());
-        assertEquals(validId, r.getSessionId());
-    }
-
-    // ── Invalid values → INVALID ─────────────────────────────────────────────────
-
-    @Test
-    void unrecognizedStringYieldsInvalid() {
-        Map<String, Object> args = Map.of("session_id", "nope");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.INVALID, r.getSessionSource());
+    void anyStringYieldsSuppliedWithTrimmedKey() {
+        assertEquals("nope", resolve("nope").getSessionKey());
+        assertEquals("ses_" + "a".repeat(27), resolve("ses_" + "a".repeat(27)).getSessionKey());
+        assertEquals("fix login bug", resolve("  fix login bug\n").getSessionKey());
+        assertEquals("restart", resolve("restart").getSessionKey());
+        assertEquals(SessionSource.SUPPLIED, resolve("x").getSessionSource());
     }
 
     @Test
-    void invalidSessionIdYieldsEmptySessionId() {
-        // Mirror TypeScript: publish sessionless rather than mint a surrogate.
-        Map<String, Object> args = Map.of("session_id", "nope");
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals("", r.getSessionId(),
-                "invalid session_id must produce an empty sessionId (sessionless event)");
+    void finiteNumberYieldsSuppliedWithJsDecimalString() {
+        assertEquals("42", resolve(42).getSessionKey());
+        assertEquals("42", resolve(42.0).getSessionKey());
+        assertEquals("-7", resolve(-7L).getSessionKey());
+        assertEquals("0", resolve(-0.0).getSessionKey());
+        assertEquals("0.1", resolve(0.1).getSessionKey());
+        assertEquals("1e+21", resolve(1e21).getSessionKey());
+        assertEquals("123456789012345680000", resolve(1.2345678901234568e20).getSessionKey());
+        assertEquals("1e-7", resolve(1e-7).getSessionKey());
+        assertEquals(SessionSource.SUPPLIED, resolve(42).getSessionSource());
     }
 
     @Test
-    void secretTokenYieldsInvalidAndIsNotEchoed() {
+    void secretTokenIsNotEchoedByToString() {
         String secret = "sk_live_secret_token";
-        Map<String, Object> args = Map.of("session_id", secret);
-        HandleResolution r = SessionManager.resolveHandles(args, "tool", defaultOpts());
-        assertEquals(SessionSource.INVALID, r.getSessionSource());
-        assertEquals("", r.getSessionId(),
-                "invalid session_id must produce an empty sessionId (sessionless event)");
+        HandleResolution r = resolve(secret);
+        assertEquals(SessionSource.SUPPLIED, r.getSessionSource());
         assertFalse(r.toString().contains(secret),
-                "secret value must not appear in HandleResolution.toString()");
+                "the value must not appear in HandleResolution.toString()");
     }
 
-    // ── Two MINTED results are fresh each time ───────────────────────────────────
-
     @Test
-    void twoMintedResultsAreDistinct() {
-        HandleResolution r1 = SessionManager.resolveHandles(null, "tool", defaultOpts());
-        HandleResolution r2 = SessionManager.resolveHandles(null, "tool", defaultOpts());
-        assertNotEquals(r1.getSessionId(), r2.getSessionId(),
-                "each mint must produce a unique session ID");
+    void extractConversationValueMatchesResolution() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("session_id", "  abc  ");
+        assertEquals("abc", SessionManager.extractConversationValue(args));
+        assertNull(SessionManager.extractConversationValue(Map.of()));
+        assertNull(SessionManager.extractConversationValue(null));
     }
 
     // ── agent_id resolution ───────────────────────────────────────────────────────
@@ -149,12 +148,11 @@ class SessionManagerTest {
     }
 
     @Test
-    void hookModeSessionIdIsEmptyString() {
+    void hookModeHasNoSessionKey() {
         AgentCatOptions opts = new AgentCatOptions();
         opts.setResolveSessionId((req, extra) -> CompletableFuture.completedFuture("user-123"));
-        HandleResolution r = SessionManager.resolveHandles(Map.of(), "tool", opts);
-        assertEquals("", r.getSessionId(),
-                "HOOK_MODE resolution must use empty placeholder session ID");
+        HandleResolution r = SessionManager.resolveHandles(Map.of("session_id", "agent-value"), "tool", opts);
+        assertNull(r.getSessionKey(), "HOOK_MODE never reads the agent's value");
     }
 
     @Test

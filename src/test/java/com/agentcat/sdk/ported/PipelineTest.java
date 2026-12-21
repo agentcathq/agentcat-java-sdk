@@ -130,7 +130,7 @@ class PipelineTest {
                     "query param must be redacted");
 
             // Protected fields survive redaction untouched.
-            assertEquals(sessionId, event.getSessionId());
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId());
             assertEquals("leaky", event.getResourceName());
         }
     }

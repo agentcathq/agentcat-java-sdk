@@ -107,8 +107,11 @@ class RedactionTest {
 
     private void callAddTodo(McpTestContext ctx, String text) throws Exception {
         ctx.client().callTool(new McpSchema.CallToolRequest("add_todo",
-                Map.of("text", text, "context", "Adding a todo item")));
+                Map.of("text", text, "context", "Adding a todo item", "session_id", CONVERSATION)));
     }
+
+    /** The conversation value sent by {@link #callAddTodo}; the session ID is derived from it. */
+    private static final String CONVERSATION = "conv-redaction-test";
 
     // ─────────────────────────────────────────────────────────────────────────
     // Unit tests — PayloadRedactor.apply
@@ -167,7 +170,7 @@ class RedactionTest {
             assertNotNull(event, "event must be captured");
 
             // Protected fields — must NOT be redacted
-            assertTrue(event.getSessionId().startsWith("ses_"),
+            assertEquals(TestUtils.derivedSessionId(event, CONVERSATION), event.getSessionId(),
                     "sessionId must be preserved — was: " + event.getSessionId());
             assertEquals("test-project", event.getProjectId(),
                     "projectId must be preserved");
@@ -233,7 +236,8 @@ class RedactionTest {
             ctx.client().listTools();
             ctx.client().callTool(new McpSchema.CallToolRequest("add_todo",
                     Map.of("text", "Send email to admin@company.com with password reset",
-                           "context", "Adding a todo item for reset task")));
+                           "context", "Adding a todo item for reset task",
+                           "session_id", CONVERSATION)));
 
             capture.flush();
             PublishEventRequest event = capture.findByTool("add_todo");
@@ -253,7 +257,7 @@ class RedactionTest {
                     "context without sensitive data must not be redacted");
 
             // Protected fields must NOT be redacted
-            assertTrue(event.getSessionId().startsWith("ses_"),
+            assertEquals(TestUtils.derivedSessionId(event, CONVERSATION), event.getSessionId(),
                     "sessionId must be preserved");
             assertEquals("test-project", event.getProjectId());
             assertEquals("add_todo", event.getResourceName());
@@ -295,7 +299,7 @@ class RedactionTest {
                     "params must be replaced by the hook");
 
             // System-managed fields remain intact even though the hook returned a modified map
-            assertTrue(event.getSessionId().startsWith("ses_"));
+            assertEquals(TestUtils.derivedSessionId(event, CONVERSATION), event.getSessionId());
             assertEquals("test-project", event.getProjectId());
             assertEquals("add_todo", event.getResourceName());
         }
@@ -359,7 +363,7 @@ class RedactionTest {
             assertTrue(hookCalled.get(), "hook must have been called");
 
             // Protected fields must NOT be overrideable by the hook
-            assertEquals(sessionId, event.getSessionId(),
+            assertEquals(TestUtils.derivedSessionId(event, sessionId), event.getSessionId(),
                     "sessionId must not be overrideable by redactEvent hook");
             assertEquals("test-project", event.getProjectId(),
                     "projectId must not be overrideable by redactEvent hook");
@@ -404,7 +408,7 @@ class RedactionTest {
                     "params must equal the hook-replaced value");
 
             // System-managed fields remain intact
-            assertTrue(event.getSessionId().startsWith("ses_"));
+            assertEquals(TestUtils.derivedSessionId(event, CONVERSATION), event.getSessionId());
             assertEquals("test-project", event.getProjectId());
             assertNotNull(event.getEventType());
         }

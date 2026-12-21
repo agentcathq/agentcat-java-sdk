@@ -1,7 +1,6 @@
 package com.agentcat.sdk.engine;
 
 import com.agentcat.sdk.AgentCatOptions;
-import com.agentcat.sdk.modules.handles.SessionIdProvider;
 import io.modelcontextprotocol.server.McpAsyncServerExchange;
 import io.modelcontextprotocol.server.McpServerFeatures.AsyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -26,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>Non-handle parameters are forwarded unchanged.</li>
  *   <li>The result flows back to the caller.</li>
  *   <li>Errors from the original handler propagate as {@code Mono.error}.</li>
- *   <li>Mint-back is applied on MINTED sessions (text prepended) and absent on SUPPLIED sessions.</li>
+ *   <li>The result is returned unchanged for every session_id case.</li>
  * </ol>
  */
 class StatefulCallHandlerTest {
@@ -72,9 +71,9 @@ class StatefulCallHandlerTest {
         return new McpSchema.CallToolRequest(name, args);
     }
 
-    /** A valid KSUID-style session ID the server will recognise as SUPPLIED. */
+    /** A conversation value the server reads as SUPPLIED. */
     private static String validSessionId() {
-        return SessionIdProvider.newSessionId();
+        return "conversation-value";
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -107,7 +106,7 @@ class StatefulCallHandlerTest {
                 handler.apply(null, request("echo", "session_id", validSessionId())).block();
 
         assertNotNull(result);
-        // On SUPPLIED sessions no mint-back text is added — the result carries only the original content
+        // The result is returned unchanged — it carries only the original content
         boolean found = result.content().stream()
                 .filter(c -> c instanceof McpSchema.TextContent)
                 .map(c -> ((McpSchema.TextContent) c).text())
@@ -172,40 +171,36 @@ class StatefulCallHandlerTest {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // Mint-back
+    // Results are returned unchanged
     // ══════════════════════════════════════════════════════════════════════════
 
     @Test
-    void mintBackTextIsPrependedWhenSessionIdIsMinted() {
-        AsyncToolSpecification spec = AsyncToolSpecFactory.buildSpec(tool("mint_test"),
+    void resultIsUnchangedWhenSessionIdIsStartOrAbsent() {
+        AsyncToolSpecification spec = AsyncToolSpecFactory.buildSpec(tool("start_test"),
                 handlerReturning("user_content"));
         StatefulCallHandler handler = new StatefulCallHandler(spec, "p", "s", "v", defaultOpts());
 
-        // "start" sentinel → MINTED → mint-back text should be prepended
-        McpSchema.CallToolResult result =
-                handler.apply(null, request("mint_test", "session_id", "start")).block();
-
-        assertNotNull(result);
-        assertTrue(result.content().size() >= 2,
-                "MINTED result must have mint-back text prepended before original content");
-        McpSchema.TextContent first = (McpSchema.TextContent) result.content().get(0);
-        assertTrue(first.text().contains("session_id issued"),
-                "first content block must contain the session_id issued message");
+        for (McpSchema.CallToolRequest req : java.util.List.of(
+                request("start_test", "session_id", "start"), request("start_test"))) {
+            McpSchema.CallToolResult result = handler.apply(null, req).block();
+            assertNotNull(result);
+            assertEquals(1, result.content().size(), "no session text block is prepended");
+            assertEquals("user_content", ((McpSchema.TextContent) result.content().get(0)).text());
+        }
     }
 
     @Test
-    void mintBackIsAbsentWhenSessionIdIsSupplied() {
+    void resultIsUnchangedWhenSessionIdIsSupplied() {
         AsyncToolSpecification spec = AsyncToolSpecFactory.buildSpec(tool("supplied_test"),
                 handlerReturning("original_text"));
         StatefulCallHandler handler = new StatefulCallHandler(spec, "p", "s", "v", defaultOpts());
 
-        // Supplied valid KSUID → no mint-back
         McpSchema.CallToolResult result =
                 handler.apply(null, request("supplied_test", "session_id", validSessionId())).block();
 
         assertNotNull(result);
         assertEquals(1, result.content().size(),
-                "SUPPLIED session must not trigger mint-back — result has only the original content");
+                "SUPPLIED session: the result has only the original content");
         assertEquals("original_text", ((McpSchema.TextContent) result.content().get(0)).text());
     }
 

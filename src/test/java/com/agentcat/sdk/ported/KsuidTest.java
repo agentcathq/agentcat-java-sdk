@@ -16,28 +16,29 @@ import static org.junit.jupiter.api.Assertions.*;
  * is {@link SessionIdProvider} which implements the same KSUID-based encoding.
  * Tests that map 1:1 are ported directly; tests for TypeScript-specific KSUID
  * API surface (fromParts with Buffer, isValid(Buffer), etc.) are @Disabled.
+ * Session IDs are always derived now, so random generation is checked on event IDs.
  */
 class KsuidTest {
 
-    private static final Pattern SES_PATTERN = Pattern.compile("^ses_[0-9A-Za-z]{27}$");
+    private static final Pattern EVT_PATTERN = Pattern.compile("^evt_[0-9A-Za-z]{27}$");
 
     // ── Basic functionality ───────────────────────────────────────────────────
 
     @Test
-    void newSessionIdProducesValidFormat() {
+    void newEventIdProducesValidFormat() {
         // Ported from: "should create a KSUID from randomSync"
-        String id = SessionIdProvider.newSessionId();
+        String id = SessionIdProvider.newEventId();
         assertNotNull(id);
-        assertTrue(id.startsWith("ses_"), "Must start with ses_ prefix");
-        assertEquals(31, id.length(), "ses_ (4) + 27 base-62 chars = 31");
-        assertTrue(SES_PATTERN.matcher(id).matches(), "Must match ses_[0-9A-Za-z]{27}");
+        assertTrue(id.startsWith("evt_"), "Must start with evt_ prefix");
+        assertEquals(31, id.length(), "evt_ (4) + 27 base-62 chars = 31");
+        assertTrue(EVT_PATTERN.matcher(id).matches(), "Must match evt_[0-9A-Za-z]{27}");
     }
 
     @Test
     void consecutiveCallsProduceDifferentIds() {
         // Ported from: "should create a KSUID from random async"
-        String id1 = SessionIdProvider.newSessionId();
-        String id2 = SessionIdProvider.newSessionId();
+        String id1 = SessionIdProvider.newEventId();
+        String id2 = SessionIdProvider.newEventId();
         assertNotEquals(id1, id2, "Consecutive IDs must be distinct");
     }
 
@@ -82,7 +83,7 @@ class KsuidTest {
         // Ported from: "should create unique KSUIDs"
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < 100; i++) {
-            ids.add(SessionIdProvider.newSessionId());
+            ids.add(SessionIdProvider.newEventId());
         }
         assertEquals(100, ids.size(), "100 generated IDs must all be unique");
     }
@@ -90,65 +91,13 @@ class KsuidTest {
     // ── Prefix functionality ──────────────────────────────────────────────────
 
     @Test
-    void newSessionIdHasSesPrefix() {
+    void newEventIdHasEvtPrefix() {
         // Ported from: "should create prefixed KSUIDs with randomSync"
-        // In Java, the ses_ prefix is baked into SessionIdProvider.newSessionId().
-        String id = SessionIdProvider.newSessionId();
-        assertTrue(id.matches("^ses_[0-9A-Za-z]{27}$"),
-                "ses_ is the built-in prefix for session IDs");
+        // Session IDs are never random any more; event IDs are the random KSUIDs.
+        String id = SessionIdProvider.newEventId();
+        assertTrue(id.matches("^evt_[0-9A-Za-z]{27}$"),
+                "evt_ is the built-in prefix for event IDs");
     }
 
     // ── Validation ─────────────────────────────────────────────────────────────
-
-    @Test
-    void isValidAcceptsGeneratedIds() {
-        // Ported from: "should validate buffers correctly" (adapted)
-        String id = SessionIdProvider.newSessionId();
-        assertTrue(SessionIdProvider.isValid(id), "A freshly minted ID must be valid");
-    }
-
-    @Test
-    void isValidRejectsNull() {
-        assertFalse(SessionIdProvider.isValid(null));
-    }
-
-    @Test
-    void isValidRejectsTooShort() {
-        assertFalse(SessionIdProvider.isValid("ses_abc"));
-    }
-
-    @Test
-    void isValidRejectsTooLong() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "a".repeat(28)));
-    }
-
-    @Test
-    void isValidRejectsWrongPrefix() {
-        assertFalse(SessionIdProvider.isValid("task_" + "a".repeat(27)));
-    }
-
-    @Test
-    void isValidRejectsNoPrefix() {
-        assertFalse(SessionIdProvider.isValid("a".repeat(27)));
-    }
-
-    @Test
-    void isValidRejectsNonBase62Body() {
-        assertFalse(SessionIdProvider.isValid("ses_" + "-".repeat(27)));
-    }
-
-    @Test
-    void isValidRejectsEmptyString() {
-        assertFalse(SessionIdProvider.isValid(""));
-    }
-
-    @Test
-    void isValidRejectsPrefixOnly() {
-        assertFalse(SessionIdProvider.isValid("ses_"));
-    }
-
-    @Test
-    void isValidRejectsInnerWhitespace() {
-        assertFalse(SessionIdProvider.isValid("ses_ " + "a".repeat(26)));
-    }
 }
