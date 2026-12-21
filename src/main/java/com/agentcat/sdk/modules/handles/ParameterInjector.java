@@ -257,7 +257,7 @@ public final class ParameterInjector {
      * {@code description}, in that order. No {@code pattern}: any value is a conversation value.
      */
     static Map<String, Object> sessionIdProperty() {
-        Map<String, Object> property = new LinkedHashMap<>();
+        Map<String, Object> property = new InjectedProperty();
         property.put("type", "string");
         property.put("minLength", SESSION_ID_MIN_LENGTH);
         property.put("description", SESSION_ID_DESCRIPTION);
@@ -265,7 +265,7 @@ public final class ParameterInjector {
     }
 
     private static Map<String, Object> stringProperty(String description) {
-        Map<String, Object> property = new LinkedHashMap<>();
+        Map<String, Object> property = new InjectedProperty();
         property.put("type", "string");
         property.put("description", description);
         return property;

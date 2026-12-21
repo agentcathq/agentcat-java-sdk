@@ -8,6 +8,7 @@ import com.agentcat.sdk.engine.StatelessToolCallWrapper;
 import com.agentcat.sdk.engine.StatelessToolList;
 
 import static com.agentcat.sdk.engine.ReflectionUtils.writeField;
+import com.agentcat.sdk.engine.InjectedParamsValidator;
 import static com.agentcat.sdk.logging.AgentCatLogger.writeToLog;
 import com.agentcat.sdk.model.EventData;
 import com.agentcat.sdk.model.PendingHooks;
@@ -391,6 +392,10 @@ public final class AgentCat {
         // Every HTTP header of a call reaches the event through the transport context.
         HttpContextCapture.install(asyncServer);
 
+        // MCP 2.x validates tool input against the listed schema: keep it from refusing a
+        // call because of an injected parameter, and keep checking the customer's own.
+        InjectedParamsValidator.install(asyncServer);
+
         writeToLog("AgentCat setup complete | project=" + projectId
                 + " | tools=" + tools.size() + (opts.isEnableReportMissing() ? "+get_more_tools" : "")
                 + " | tracing=" + opts.isEnableTracing()
@@ -439,6 +444,10 @@ public final class AgentCat {
 
         // Every HTTP header of a call reaches the event through the transport context.
         HttpContextCapture.install(asyncServer);
+
+        // MCP 2.x validates tool input against the listed schema: keep it from refusing a
+        // call because of an injected parameter, and keep checking the customer's own.
+        InjectedParamsValidator.install(asyncServer);
 
         writeToLog("AgentCat setup complete | project=" + projectId
                 + " | tools=" + tools.size() + (opts.isEnableReportMissing() ? "+get_more_tools" : "")
