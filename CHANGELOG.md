@@ -7,6 +7,59 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+Sessions now take one step, and AgentCat no longer changes your tool results.
+
+### Behavior changes
+
+- **Sessions take one step.** The agent sends one `session_id` value for the whole
+  conversation. The SDK derives the `ses_` session ID from that value, your project ID, the
+  identified user (when `identify` resolves one) and the UTC date. The agent no longer
+  sends `start` and waits for an issued ID.
+- **Tool results are unchanged.** The SDK adds nothing to `content` or `structuredContent`
+  and does not edit a declared `outputSchema`. The `[session_id issued …]` text block and
+  the `mcp_session` field are gone.
+- A call with no usable `session_id` publishes its event without a session ID, and AgentCat
+  assigns the session. The SDK no longer creates a random session ID.
+- The same applies when `resolveSessionId` returns nothing.
+- The injected `session_id` input has `minLength: 8` and no `pattern`.
+- New event tags: `agentcat_session_version` and `agentcat_session_key`. The tag
+  `agentcat_session_id_source` is now `supplied`, `omitted`, `hook` or `foreign`.
+
+### Added
+
+- `get_more_tools` has a `title`.
+- The `AgentCatOptions.setGetMoreToolsSecuritySchemes(List<ToolSecurityScheme>)` option sets
+  `_meta.securitySchemes` on `get_more_tools`. Submitting your server for an app directory review? Call `setGetMoreToolsSecuritySchemes` so that `get_more_tools` declares the same sign-in as your other tools. Without the option, the SDK copies the
+  schemes when all of your tools declare the same ones. `ToolSecurityScheme.noauth()` and
+  `ToolSecurityScheme.oauth2(String...)` build the entries.
+- `SessionIdProvider.deriveConversationSessionId(...)` gives the session ID of a conversation
+  value.
+
+### Changed
+
+- The descriptions of the injected inputs and of `get_more_tools` have new text.
+- MCP Java SDK 2.x servers check tool input against the listed schema. That check no longer
+  refuses a call because of an input that AgentCat injected (`session_id`, `agent_id`,
+  `context`): the call reaches your handler, and the check still runs on your own inputs.
+- The `agentcat_agent_id` tag has its line breaks replaced by spaces and is cut to 200
+  characters.
+
+### Removed
+
+- `SessionIdProvider.newSessionId()` and `SessionIdProvider.isValid(String)`.
+- `ParameterInjector.SESSION_ID_PATTERN` and `ParameterInjector.addMcpSessionToOutputSchema`.
+- The `MintBackHandler` and `OutputInjectionRegistry` classes, and
+  `McpSdkBridge.withOutputSchema`.
+- The `SessionSource.MINTED` and `SessionSource.INVALID` values. `HandleResolution` carries
+  the conversation value (`getSessionKey()`) in place of a session ID.
+
+### Migration
+
+- If your code or tests read `mcp_session` or the issued-ID text block from a result,
+  remove that code.
+- If your tests compare tool input schemas or descriptions, update them.
+- A conversation that crosses UTC midnight becomes two sessions.
+
 ## [1.1.3] - 2026-11-27
 
 ### Security
